@@ -38,6 +38,7 @@ import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.Future
 import scala.concurrent.duration._
 import scala.io.Source
+import scala.util.{Success, Try}
 
 trait BitcoindService extends Logging {
   self: TestKitBase =>
@@ -158,8 +159,12 @@ trait BitcoindService extends Logging {
     logger.info(s"waiting for bitcoind to initialize...")
     awaitCond({
       sender.send(bitcoincli, BitcoinReq("getnetworkinfo"))
-      sender.expectMsgType[Any](5 second) match {
-        case j: JValue => j \ "version" match {
+      // NB: while bitcoind is starting up it may accept the connection but be slow to answer (loading/verifying blocks,
+      // or simply contending for cpu with the other bitcoind instances the parallel suites spawn). We must treat that
+      // as a failed attempt: if we let expectMsgType throw, the AssertionError escapes awaitCond (which doesn't catch
+      // exceptions raised by its condition) and the retry budget below is never actually used.
+      Try(sender.expectMsgType[Any](5 second)) match {
+        case Success(j: JValue) => j \ "version" match {
           case JInt(_) => true
           case _ => false
         }
