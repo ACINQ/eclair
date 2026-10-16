@@ -19,6 +19,7 @@ package fr.acinq.eclair.api.directives
 import akka.http.scaladsl.model.{ContentTypes, HttpEntity, HttpResponse, StatusCodes}
 import akka.http.scaladsl.server.{Directive0, ExceptionHandler, RejectionHandler}
 import fr.acinq.eclair.api.Service
+import fr.acinq.eclair.router.InvalidFirstHop
 
 trait ErrorDirective {
   this: Service with EclairDirectives =>
@@ -31,6 +32,11 @@ trait ErrorDirective {
   import fr.acinq.eclair.api.serde.JsonSupport.{formats, marshaller, serialization}
 
   private val apiExceptionHandler = ExceptionHandler {
+    // The caller provided a first hop that isn't one of our channels: we can safely explain why the request is invalid,
+    // since the error only contains the channel_id they provided.
+    case t: InvalidFirstHop =>
+      logger.error(s"API call failed with cause=${t.getMessage}")
+      complete(StatusCodes.BadRequest, ErrorResponse(t.getMessage))
     case t: IllegalArgumentException =>
       logger.error(s"API call failed with cause=${t.getMessage}")
       complete(StatusCodes.BadRequest, ErrorResponse("API call failed: check logs for more details"))

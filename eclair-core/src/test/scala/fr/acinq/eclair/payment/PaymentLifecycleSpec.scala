@@ -293,6 +293,64 @@ class PaymentLifecycleSpec extends BaseRouterSpec {
     routerForwarder.expectNoMessage(100 millis)
   }
 
+  test("payment failed (invalid first hop)") { routerFixture =>
+    val payFixture = createPaymentLifecycle(defaultInvoice)
+    import payFixture._
+
+    // The requested first hop isn't one of our channels.
+    val firstHopChannelId = randomBytes32()
+    val request = SendPaymentToNode(sender.ref, defaultRecipient, 5, defaultRouteParams.copy(firstHopChannelId_opt = Some(firstHopChannelId)))
+    sender.send(paymentFSM, request)
+    val routeRequest = routerForwarder.expectMsgType[RouteRequest]
+    assert(routeRequest.routeParams.firstHopChannelId_opt.contains(firstHopChannelId))
+    routerForwarder.forward(routerFixture.router, routeRequest)
+    assert(sender.expectMsgType[PaymentFailed].failures == LocalFailure(defaultAmountMsat, Nil, InvalidFirstHop(firstHopChannelId)) :: Nil)
+    awaitCond(nodeParams.db.payments.getOutgoingPayment(cfg.id).exists(_.status.isInstanceOf[OutgoingPaymentStatus.Failed]))
+
+    // The first hop was forced by the caller: this payment shouldn't be included in path-finding experiment metrics.
+    metricsListener.expectNoMessage(100 millis)
+    routerForwarder.expectNoMessage(100 millis)
+  }
+
+  test("payment failed (specific first hop)") { routerFixture =>
+    val payFixture = createPaymentLifecycle(defaultInvoice)
+    import payFixture._
+
+    // The router learns the channel_id of our public channel with b from its local channel update.
+    val commitments_ab = CommitmentsSpec.makeCommitments(950_000_000 msat, 50_000_000 msat, a, b, announcement_opt = Some(chan_ab))
+    TestProbe().send(routerFixture.router, LocalChannelUpdate(TestProbe().ref, commitments_ab.channelId, scids_ab, b, Some(AnnouncedCommitment(commitments_ab.latest.commitment, chan_ab)), update_ab, commitments_ab))
+
+    val routeParams1 = defaultRouteParams.copy(firstHopChannelId_opt = Some(commitments_ab.channelId))
+    val request = SendPaymentToNode(sender.ref, defaultRecipient, 2, routeParams1)
+    sender.send(paymentFSM, request)
+    val routeRequest1 = routerForwarder.expectMsgType[RouteRequest]
+    assert(routeRequest1.routeParams == routeParams1)
+    routerForwarder.forward(routerFixture.router, routeRequest1)
+    awaitCond(paymentFSM.stateName == WAITING_FOR_PAYMENT_COMPLETE)
+    val WaitingForComplete(_, cmd1, Nil, sharedSecrets1, _, _, _) = paymentFSM.stateData
+    register.expectMsg(ForwardShortId(paymentFSM.toTyped, scid_ab, cmd1))
+
+    // The payment fails downstream: we retry with the same first hop.
+    val failure = TemporaryChannelFailure(Some(update_bc))
+    sender.send(paymentFSM, addCompleted(HtlcResult.RemoteFail(UpdateFailHtlc(ByteVector32.Zeroes, 0, SphinxSpec.createAndWrap(sharedSecrets1.head.secret, failure)))))
+    assert(routerForwarder.expectMsgType[ChannelCouldNotRelay].hop.shortChannelId == update_bc.shortChannelId)
+    routerForwarder.expectMsg(ExcludeChannel(ChannelDesc(update_bc.shortChannelId, b, c), Some(nodeParams.routerConf.channelExcludeDuration)))
+    routerForwarder.forward(routerFixture.router)
+    awaitCond(paymentFSM.stateName == WAITING_FOR_ROUTE)
+    val routeRequest2 = routerForwarder.expectMsgType[RouteRequest]
+    assert(routeRequest2.routeParams == routeParams1)
+    assert(routeRequest2.ignore == Ignore(Set.empty, Set(ChannelDesc(update_bc.shortChannelId, b, c))))
+    // There is no other route starting with our channel to b.
+    routerForwarder.forward(routerFixture.router, routeRequest2)
+    val pf = sender.expectMsgType[PaymentFailed]
+    assert(pf.failures.size == 2)
+    assert(pf.failures.head.isInstanceOf[RemoteFailure])
+    assert(pf.failures.last == LocalFailure(defaultAmountMsat, Nil, RouteNotFound))
+
+    // The first hop was forced by the caller: this payment shouldn't be included in path-finding experiment metrics.
+    metricsListener.expectNoMessage(100 millis)
+  }
+
   test("payment failed (route too expensive)") { routerFixture =>
     val payFixture = createPaymentLifecycle(defaultInvoice)
     import payFixture._
@@ -807,6 +865,34 @@ class PaymentLifecycleSpec extends BaseRouterSpec {
     metricsListener.expectNoMessage(100 millis)
 
     assert(routerForwarder.expectMsgType[RouteDidRelay].route.hops.map(_.shortChannelId) == Seq(update_ab, update_bc, update_cd).map(_.shortChannelId))
+  }
+
+  test("payment succeeded (specific first hop)") { routerFixture =>
+    val payFixture = createPaymentLifecycle(defaultInvoice)
+    import payFixture._
+
+    // The router learns the channel_id of our public channel with b from its local channel update.
+    val commitments_ab = CommitmentsSpec.makeCommitments(950_000_000 msat, 50_000_000 msat, a, b, announcement_opt = Some(chan_ab))
+    TestProbe().send(routerFixture.router, LocalChannelUpdate(TestProbe().ref, commitments_ab.channelId, scids_ab, b, Some(AnnouncedCommitment(commitments_ab.latest.commitment, chan_ab)), update_ab, commitments_ab))
+
+    val routeParams1 = defaultRouteParams.copy(firstHopChannelId_opt = Some(commitments_ab.channelId))
+    sender.send(paymentFSM, SendPaymentToNode(sender.ref, defaultRecipient, 5, routeParams1))
+    val routeRequest = routerForwarder.expectMsgType[RouteRequest]
+    assert(routeRequest.routeParams == routeParams1)
+    routerForwarder.forward(routerFixture.router, routeRequest)
+    awaitCond(paymentFSM.stateName == WAITING_FOR_PAYMENT_COMPLETE)
+    val WaitingForComplete(_, cmd1, Nil, _, _, _, _) = paymentFSM.stateData
+    register.expectMsg(ForwardShortId(paymentFSM.toTyped, scid_ab, cmd1))
+    sender.send(paymentFSM, addCompleted(HtlcResult.RemoteFulfill(UpdateFulfillHtlc(ByteVector32.Zeroes, 0, defaultPaymentPreimage))))
+
+    val ps = eventListener.expectMsgType[PaymentSent]
+    assert(ps.id == cfg.parentId)
+    assert(ps.parts.head.id == cfg.id)
+    awaitCond(nodeParams.db.payments.getOutgoingPayment(cfg.id).exists(_.status.isInstanceOf[OutgoingPaymentStatus.Succeeded]))
+    assert(routerForwarder.expectMsgType[RouteDidRelay].route.hops.map(_.shortChannelId) == Seq(update_ab, update_bc, update_cd).map(_.shortChannelId))
+
+    // The first hop was forced by the caller: this payment shouldn't be included in path-finding experiment metrics.
+    metricsListener.expectNoMessage(100 millis)
   }
 
   test("payment succeeded to a channel with fees=0") { routerFixture =>
