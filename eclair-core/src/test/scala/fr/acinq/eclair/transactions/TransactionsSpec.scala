@@ -316,6 +316,9 @@ class TransactionsSpec extends AnyFunSuite with Logging {
           assert(txInfo.checkRemoteSig(localFundingPubkey = localFundingPriv.publicKey, remoteFundingPriv.publicKey, remoteSig))
           val invalidRemoteSig = ChannelSpendSignature.IndividualSignature(randomBytes64())
           assert(!txInfo.checkRemoteSig(localFundingPubkey = localFundingPriv.publicKey, remoteFundingPriv.publicKey, invalidRemoteSig))
+          // r and s are not below the curve order: libsecp256k1 cannot parse this signature, which must be rejected.
+          val unparseableRemoteSig = ChannelSpendSignature.IndividualSignature(ByteVector64(ByteVector.fill(64)(0xff)))
+          assert(!txInfo.checkRemoteSig(localFundingPubkey = localFundingPriv.publicKey, remoteFundingPriv.publicKey, unparseableRemoteSig))
           val commitTx = txInfo.aggregateSigs(localFundingPriv.publicKey, remoteFundingPriv.publicKey, localSig, remoteSig)
           commitTx
       }
@@ -421,6 +424,8 @@ class TransactionsSpec extends AnyFunSuite with Logging {
           val invalidRemoteSig = htlcTimeoutTx.localSigWithInvalidSighash(remoteKeys, sighash)
           assert(!htlcTimeoutTx.checkRemoteSig(localKeys, invalidRemoteSig))
         }
+        // local rejects signatures that libsecp256k1 cannot parse
+        assert(!htlcTimeoutTx.checkRemoteSig(localKeys, ByteVector64(ByteVector.fill(64)(0xff))))
       }
     }
     {
