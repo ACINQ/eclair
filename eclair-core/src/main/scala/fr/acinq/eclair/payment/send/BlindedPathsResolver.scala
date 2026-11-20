@@ -14,7 +14,7 @@ import fr.acinq.eclair.router.Router
 import fr.acinq.eclair.wire.protocol.OfferTypes.PaymentInfo
 import fr.acinq.eclair.wire.protocol.RouteBlindingEncryptedDataCodecs.RouteBlindingDecryptedData
 import fr.acinq.eclair.wire.protocol.{BlindedRouteData, OfferTypes, RouteBlindingEncryptedDataCodecs}
-import fr.acinq.eclair.{EncodedNodeId, Logs, NodeParams, ShortChannelId}
+import fr.acinq.eclair.{CltvExpiryDelta, EncodedNodeId, Logs, MilliSatoshiLong, NodeParams, ShortChannelId}
 import scodec.bits.ByteVector
 
 import scala.annotation.tailrec
@@ -102,9 +102,11 @@ private class BlindedPathsResolver(nodeParams: NodeParams,
                   // But we cannot compute those exact values, and this simple calculation always allocates slightly more
                   // fees to the next nodes than what they expect, so they should relay the payment. We will collect slightly
                   // less relay fees than expected, but it's ok.
-                  val nextFeeBase = paymentRoute.paymentInfo.feeBase - paymentRelayData.paymentRelay.feeBase
-                  val nextFeeProportionalMillionths = paymentRoute.paymentInfo.feeProportionalMillionths - paymentRelayData.paymentRelay.feeProportionalMillionths
-                  val nextCltvExpiryDelta = paymentRoute.paymentInfo.cltvExpiryDelta - paymentRelayData.paymentRelay.cltvExpiryDelta
+                  // Note that both values are provided by the payer, so the result may be negative: we must not let the
+                  // payer create negative fees, which would let our router pay more fees than our fee budget allows.
+                  val nextFeeBase = (paymentRoute.paymentInfo.feeBase - paymentRelayData.paymentRelay.feeBase).max(0 msat)
+                  val nextFeeProportionalMillionths = (paymentRoute.paymentInfo.feeProportionalMillionths - paymentRelayData.paymentRelay.feeProportionalMillionths).max(0)
+                  val nextCltvExpiryDelta = Seq(paymentRoute.paymentInfo.cltvExpiryDelta - paymentRelayData.paymentRelay.cltvExpiryDelta, CltvExpiryDelta(0)).max
                   val nextPaymentInfo = paymentRoute.paymentInfo.copy(
                     feeBase = nextFeeBase,
                     feeProportionalMillionths = nextFeeProportionalMillionths,
