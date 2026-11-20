@@ -212,6 +212,10 @@ object Channel {
   // we will receive this message if we waited too long to reach quiescence, or stayed quiescent for too long (NB: we explicitly specify the peer to allow for testing)
   case class QuiescenceTimeout(peer: ActorRef)
 
+  // we use a single timer to delay announcement_signatures that we receive too early: we only keep the last one, otherwise
+  // our peer could make us keep (and periodically re-process) an unbounded number of them
+  val EarlyAnnouncementSignaturesTimer = "EarlyAnnouncementSignatures"
+
   /** We don't immediately process [[CurrentBlockHeight]] to avoid herd effects */
   case class ProcessCurrentBlockHeight(c: CurrentBlockHeight)
 
@@ -3107,7 +3111,7 @@ class Channel(val nodeParams: NodeParams, val channelKeys: ChannelKeys, val wall
     // that message.
     case Event(remoteAnnSigs: AnnouncementSignatures, d) =>
       log.debug("received announcement_signatures before channel_reestablish (known lnd bug): delaying...")
-      context.system.scheduler.scheduleOnce(5 seconds, self, remoteAnnSigs)
+      startSingleTimer(EarlyAnnouncementSignaturesTimer, remoteAnnSigs, 5 seconds)
       stay() sending Warning(d.channelId, "spec violation: you sent announcement_signatures before channel_reestablish")
 
     case Event(w: WatchPublishedTriggered, d: DATA_NORMAL) =>

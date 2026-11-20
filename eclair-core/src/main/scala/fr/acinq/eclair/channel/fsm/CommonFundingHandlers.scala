@@ -23,7 +23,7 @@ import fr.acinq.eclair.blockchain.bitcoind.ZmqWatcher._
 import fr.acinq.eclair.channel.Helpers.getRelayFees
 import fr.acinq.eclair.channel.LocalFundingStatus.{ConfirmedFundingTx, DualFundedUnconfirmedFundingTx, SingleFundedUnconfirmedFundingTx}
 import fr.acinq.eclair.channel._
-import fr.acinq.eclair.channel.fsm.Channel.{BroadcastChannelUpdate, PeriodicRefresh, REFRESH_CHANNEL_UPDATE_INTERVAL}
+import fr.acinq.eclair.channel.fsm.Channel.{BroadcastChannelUpdate, EarlyAnnouncementSignaturesTimer, PeriodicRefresh, REFRESH_CHANNEL_UPDATE_INTERVAL}
 import fr.acinq.eclair.crypto.NonceGenerator
 import fr.acinq.eclair.db.RevokedHtlcInfoCleaner
 import fr.acinq.eclair.transactions.Transactions.{SegwitV0CommitmentFormat, SimpleTaprootChannelCommitmentFormat}
@@ -171,7 +171,7 @@ trait CommonFundingHandlers extends CommonHandlers {
     log.debug("received remote announcement signatures, delaying")
     // we may receive their announcement sigs before our watcher notifies us that the channel has reached min_conf (especially during testing when blocks are generated in bulk)
     // note: no need to persist their message, in case of disconnection they will resend it
-    context.system.scheduler.scheduleOnce(2 seconds, self, remoteAnnSigs)
+    startSingleTimer(EarlyAnnouncementSignaturesTimer, remoteAnnSigs, 2 seconds)
   }
 
 }

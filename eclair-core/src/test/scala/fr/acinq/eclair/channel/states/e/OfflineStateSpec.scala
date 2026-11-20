@@ -35,7 +35,7 @@ import fr.acinq.eclair.reputation.Reputation
 import fr.acinq.eclair.testutils.PimpTestProbe.convert
 import fr.acinq.eclair.transactions.Transactions._
 import fr.acinq.eclair.wire.protocol._
-import fr.acinq.eclair.{BlockHeight, CltvExpiry, CltvExpiryDelta, MilliSatoshiLong, TestConstants, TestKitBaseClass, TestUtils, randomBytes32}
+import fr.acinq.eclair.{BlockHeight, CltvExpiry, CltvExpiryDelta, MilliSatoshiLong, RealShortChannelId, TestConstants, TestKitBaseClass, TestUtils, randomBytes32, randomBytes64}
 import org.scalatest.funsuite.FixtureAnyFunSuiteLike
 import org.scalatest.{Outcome, Tag}
 
@@ -844,6 +844,25 @@ class OfflineStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     bob2alice.expectNoMessage(100 millis)
     bob2alice.forward(alice, annSigsBob)
     alice2bob.expectNoMessage(100 millis)
+  }
+
+  test("receive many announcement_signatures before channel_reestablish") { f =>
+    import f._
+
+    disconnect(alice, bob)
+    reconnect(alice, bob, alice2bob, bob2alice)
+    alice2bob.expectMsgType[ChannelReestablish]
+    bob2alice.expectMsgType[ChannelReestablish]
+    awaitCond(alice.stateName == SYNCING)
+
+    // Bob sends many announcement_signatures before channel_reestablish: Alice delays them.
+    val annSigs = (0 until 10).map(_ => AnnouncementSignatures(channelId(alice), RealShortChannelId(BlockHeight(400_000), 42, 0), randomBytes64(), randomBytes64()))
+    annSigs.foreach(a => alice ! a)
+    annSigs.foreach(_ => alice2bob.expectMsgType[fr.acinq.eclair.wire.protocol.Warning])
+    assert(alice.isTimerActive(Channel.EarlyAnnouncementSignaturesTimer))
+    // Alice only keeps the last one, otherwise Bob could make her keep an unbounded number of them.
+    alice2bob.expectMsgType[fr.acinq.eclair.wire.protocol.Warning](10 seconds)
+    alice2bob.expectNoMessage(1 second)
   }
 
   test("re-send channel_update on reconnection for unannounced channels") { f =>
