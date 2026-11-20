@@ -1245,8 +1245,13 @@ class Channel(val nodeParams: NodeParams, val channelKeys: ChannelKeys, val wall
             }
           }
         case SpliceStatus.NoSplice =>
-          log.info("rejecting splice attempt: quiescence not negotiated")
-          stay() using d.copy(spliceStatus = SpliceStatus.SpliceAborted) sending TxAbort(d.channelId, InvalidSpliceNotQuiescent(d.channelId).getMessage)
+          // We must not enter a quiescent state here: quiescence wasn't negotiated, so we may have unsigned changes that
+          // we would then refuse to sign, and there is no quiescence timeout running. Our peer isn't following the spec,
+          // so we send a warning and disconnect, which also fails our unsigned outgoing htlcs upstream.
+          log.warning("rejecting splice attempt: quiescence not negotiated, disconnecting")
+          // NB: we use a small delay to ensure we've sent our warning before disconnecting.
+          context.system.scheduler.scheduleOnce(2 second, peer, Peer.Disconnect(remoteNodeId))
+          stay() sending Warning(d.channelId, InvalidSpliceNotQuiescent(d.channelId).getMessage)
         case SpliceStatus.SpliceAborted =>
           log.info("rejecting splice attempt: our previous tx_abort was not acked")
           stay() sending Warning(d.channelId, InvalidSpliceTxAbortNotAcked(d.channelId).getMessage)
@@ -1391,8 +1396,13 @@ class Channel(val nodeParams: NodeParams, val channelKeys: ChannelKeys, val wall
               stay() using d.copy(spliceStatus = SpliceStatus.SpliceAborted) sending TxAbort(d.channelId, f.getMessage)
           }
         case SpliceStatus.NoSplice =>
-          log.info("rejecting rbf attempt: quiescence not negotiated")
-          stay() using d.copy(spliceStatus = SpliceStatus.SpliceAborted) sending TxAbort(d.channelId, InvalidSpliceNotQuiescent(d.channelId).getMessage)
+          // We must not enter a quiescent state here: quiescence wasn't negotiated, so we may have unsigned changes that
+          // we would then refuse to sign, and there is no quiescence timeout running. Our peer isn't following the spec,
+          // so we send a warning and disconnect, which also fails our unsigned outgoing htlcs upstream.
+          log.warning("rejecting rbf attempt: quiescence not negotiated, disconnecting")
+          // NB: we use a small delay to ensure we've sent our warning before disconnecting.
+          context.system.scheduler.scheduleOnce(2 second, peer, Peer.Disconnect(remoteNodeId))
+          stay() sending Warning(d.channelId, InvalidSpliceNotQuiescent(d.channelId).getMessage)
         case SpliceStatus.SpliceAborted =>
           log.info("rejecting rbf attempt: our previous tx_abort was not acked")
           stay() sending Warning(d.channelId, InvalidRbfTxAbortNotAcked(d.channelId).getMessage)
@@ -3018,6 +3028,12 @@ class Channel(val nodeParams: NodeParams, val channelKeys: ChannelKeys, val wall
                 peer ! ChannelReadyForPayments(self, remoteNodeId, d.channelId, c.fundingTxId, c.fundingTxIndex)
               }
 
+              // We may be quiescent if we're resuming or aborting a splice: we must not stay quiescent forever if our
+              // peer doesn't make progress, since we're not signing updates or settling htlcs in that state.
+              if (spliceStatus1.isQuiescent) {
+                startSingleTimer(QuiescenceTimeout.toString, QuiescenceTimeout(peer), nodeParams.channelConf.quiescenceTimeout)
+              }
+
               goto(NORMAL) using d.copy(commitments = commitments1, spliceStatus = spliceStatus1, localShutdown = shutdown_opt) sending sendQueue
           }
       }
@@ -3980,6 +3996,10 @@ class Channel(val nodeParams: NodeParams, val channelKeys: ChannelKeys, val wall
   private def endQuiescence(d: DATA_NORMAL): Unit = {
     // We cancel the quiescence timeout timer, otherwise it may fire during the next quiescence session.
     cancelTimer(QuiescenceTimeout.toString)
+    // CMD_SIGN is rejected while quiescent: if we have changes that we couldn't sign, we sign them now.
+    if (d.commitments.changes.localHasChanges) {
+      self ! CMD_SIGN()
+    }
     if (d.commitments.hasPendingOrProposedHtlcs) {
       PendingCommandsDb.getSettlementCommands(nodeParams.db.pendingCommands, d.channelId).foreach(self ! _)
     }
