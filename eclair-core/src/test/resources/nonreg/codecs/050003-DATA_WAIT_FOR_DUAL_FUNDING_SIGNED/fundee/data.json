@@ -6,7 +6,7 @@
     "channelFeatures" : [ "option_dual_fund" ],
     "localParams" : {
       "nodeId" : "02bbbb671d15145722fb8c28d732cddb249bcc6652ed2b297ff1f77a18371b1e63",
-      "fundingKeyPath" : [ 3698239691, 3327814459, 1126810397, 2640456200, 3776652990, 3516296501, 3460455443, 2042350080, 2147483648 ],
+      "fundingKeyPath" : "m/1550756043h/1180330811h/1126810397/492972552h/1629169342h/1368812853h/1312971795h/2042350080/0h",
       "isChannelOpener" : false,
       "paysCommitTxFees" : false,
       "initFeatures" : {
