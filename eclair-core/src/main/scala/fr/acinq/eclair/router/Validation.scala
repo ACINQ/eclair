@@ -249,6 +249,8 @@ object Validation {
       channels = d.channels + (pubChan.shortChannelId -> pubChan),
       // we remove the corresponding unannounced channel that we may have until now
       privateChannels = d.privateChannels -- privChan_opt.map(_.channelId).toSeq,
+      privateChannelsByPeer = privChan_opt.map(pc => removePeerChannel(d.privateChannelsByPeer, pc.remoteNodeId, pc.channelId)).getOrElse(d.privateChannelsByPeer),
+      privateRealScids = d.privateRealScids -- privChan_opt.map(_.channelId).toSeq,
       // we also remove the scid -> channelId mappings
       scid2PrivateChannels = d.scid2PrivateChannels - pubChan.shortChannelId.toLong -- privChan_opt.map(_.aliases.localAlias.toLong),
       // we also add the newly validated channels to the rebroadcast queue
@@ -583,7 +585,7 @@ object Validation {
         // which will be converted to a public channel later if it is announced.
         log.debug("adding unannounced local channel to remote={} channelId={} localAlias={}", scia.remoteNodeId, scia.channelId, scia.aliases.localAlias)
         val pc = PrivateChannel(scia.channelId, scia.aliases, localNodeId, scia.remoteNodeId, None, None, ChannelMeta(0 msat, 0 msat))
-        d1.copy(privateChannels = d1.privateChannels + (scia.channelId -> pc))
+        d1.copy(privateChannels = d1.privateChannels + (scia.channelId -> pc), privateChannelsByPeer = d1.privateChannelsByPeer + (scia.remoteNodeId -> (d1.privateChannelsByPeer.getOrElse(scia.remoteNodeId, Set.empty) + scia.channelId)))
     }
   }
 
@@ -597,16 +599,35 @@ object Validation {
    */
   private def keepPendingPrivateUpdate(d: Data, u: ChannelUpdate, origins: Set[GossipOrigin]): Option[Data] = {
     origins.collectFirst {
-      case RemoteGossip(_, nodeId) if d.privateChannels.values.exists(_.remoteNodeId == nodeId) && Announcements.checkSig(u, nodeId) => nodeId
+      case RemoteGossip(_, nodeId) if d.privateChannelsByPeer.contains(nodeId) => nodeId
     }.flatMap { nodeId =>
-      val pending = d.pendingPrivateUpdates.getOrElse(nodeId, Map.empty)
-      pending.get(u.shortChannelId.toLong) match {
-        case Some(previous) if previous.timestamp >= u.timestamp => Some(d)
-        case Some(_) => Some(d.copy(pendingPrivateUpdates = d.pendingPrivateUpdates + (nodeId -> (pending + (u.shortChannelId.toLong -> u)))))
-        case None if pending.size < maxPendingPrivateUpdatesPerPeer => Some(d.copy(pendingPrivateUpdates = d.pendingPrivateUpdates + (nodeId -> (pending + (u.shortChannelId.toLong -> u)))))
-        case None => None
+      // We drop stale updates, which we would never apply: they shouldn't use slots forever.
+      val pending = d.pendingPrivateUpdates.getOrElse(nodeId, Map.empty).filterNot { case (_, previous) => StaleChannels.isStale(previous) }
+      val scid = u.shortChannelId.toLong
+      // We only verify the signature once we know that we would keep this update, because it is more expensive.
+      val keep = pending.get(scid) match {
+        case Some(previous) => previous.timestamp < u.timestamp
+        case None => pending.size < maxPendingPrivateUpdatesPerPeer || pending.values.exists(_.timestamp < u.timestamp)
+      }
+      if (keep && Announcements.checkSig(u, nodeId)) {
+        // When all slots are used, we evict the oldest update to make room for the new one.
+        val pending1 = if (pending.contains(scid) || pending.size < maxPendingPrivateUpdatesPerPeer) pending else pending - pending.minBy(_._2.timestamp)._1
+        Some(d.copy(pendingPrivateUpdates = d.pendingPrivateUpdates + (nodeId -> (pending1 + (scid -> u)))))
+      } else if (pending.get(scid).exists(_.timestamp >= u.timestamp)) {
+        // We already have this update, or a newer one.
+        Some(d)
+      } else {
+        None
       }
     }
+  }
+
+  private def trackRealScids(tracked: Map[ByteVector32, Set[Long]], channelId: ByteVector32, realScids: Seq[RealShortChannelId]): Map[ByteVector32, Set[Long]] = {
+    if (realScids.isEmpty) tracked else tracked + (channelId -> (tracked.getOrElse(channelId, Set.empty) ++ realScids.map(_.toLong)))
+  }
+
+  private def removePeerChannel(byPeer: Map[PublicKey, Set[ByteVector32]], remoteNodeId: PublicKey, channelId: ByteVector32): Map[PublicKey, Set[ByteVector32]] = {
+    byPeer.updatedWith(remoteNodeId)(_.map(_ - channelId).filter(_.nonEmpty))
   }
 
   /** Process the channel_updates that our peer sent before we knew the real scid of this private channel. */
@@ -616,10 +637,18 @@ object Validation {
         val pending = d.pendingPrivateUpdates.getOrElse(pc.remoteNodeId, Map.empty)
         val (ready, remaining) = pending.partition { case (scid, _) => d.scid2PrivateChannels.get(scid).contains(channelId) }
         val d1 = d.copy(pendingPrivateUpdates = if (remaining.isEmpty) d.pendingPrivateUpdates - pc.remoteNodeId else d.pendingPrivateUpdates + (pc.remoteNodeId -> remaining))
-        ready.values.foldLeft(d1) {
+        // We replay updates in chronological order, and ignore those that are older than what we already have for that
+        // side of the channel: our peer may have sent a newer update using another scid (e.g. our alias) in the meantime.
+        ready.values.toSeq.sortBy(_.timestamp.toLong).foldLeft(d1) {
           case (d2, u) =>
-            log.debug("processing pending channel_update for private channelId={}: {}", channelId, u)
-            handleChannelUpdate(d2, db, currentBlockHeight, Right(RemoteChannelUpdate(u, Set.empty)), wasStashed = true)
+            val isNewer = d2.privateChannels.get(channelId).flatMap(_.getChannelUpdateSameSideAs(u)).forall(_.timestamp < u.timestamp)
+            if (isNewer) {
+              log.debug("processing pending channel_update for private channelId={}: {}", channelId, u)
+              handleChannelUpdate(d2, db, currentBlockHeight, Right(RemoteChannelUpdate(u, Set.empty)), wasStashed = true)
+            } else {
+              log.debug("ignoring pending channel_update for private channelId={} (we already know a newer one): {}", channelId, u)
+              d2
+            }
         }
       case None => d
     }
@@ -634,7 +663,7 @@ object Validation {
     if (d.privateChannels.contains(channelId)) {
       val realScids = commitments.all.flatMap(_.shortChannelId_opt).filterNot(scid => d.scid2PrivateChannels.get(scid.toLong).contains(channelId))
       if (realScids.nonEmpty) log.debug("mapping real scids={} to private channelId={}", realScids.mkString(","), channelId)
-      d.copy(scid2PrivateChannels = d.scid2PrivateChannels ++ realScids.map(_.toLong -> channelId))
+      d.copy(scid2PrivateChannels = d.scid2PrivateChannels ++ realScids.map(_.toLong -> channelId), privateRealScids = trackRealScids(d.privateRealScids, channelId, realScids))
     } else {
       d
     }
@@ -651,7 +680,7 @@ object Validation {
     } else {
       val realScids = e.commitments.all.flatMap(_.shortChannelId_opt).filterNot(scid => d.channels.contains(scid) || d.scid2PrivateChannels.get(scid.toLong).contains(e.channelId))
       if (realScids.nonEmpty) log.debug("mapping real scids={} to private channelId={}", realScids.mkString(","), e.channelId)
-      val d1 = d.copy(scid2PrivateChannels = d.scid2PrivateChannels ++ realScids.map(_.toLong -> e.channelId))
+      val d1 = d.copy(scid2PrivateChannels = d.scid2PrivateChannels ++ realScids.map(_.toLong -> e.channelId), privateRealScids = trackRealScids(d.privateRealScids, e.channelId, realScids))
       replayPendingPrivateUpdates(d1, db, currentBlockHeight, e.channelId)
     }
   }
@@ -717,14 +746,17 @@ object Validation {
     import lcd.{channelId, remoteNodeId}
     log.debug("handleLocalChannelDown lcd={}", lcd)
     // We only keep pending channel_updates from peers with whom we have other private channels.
-    val pendingPrivateUpdates1 = if (d0.privateChannels.values.exists(pc => pc.remoteNodeId == remoteNodeId && pc.channelId != channelId)) {
+    val pendingPrivateUpdates1 = if (d0.privateChannelsByPeer.getOrElse(remoteNodeId, Set.empty).exists(_ != channelId)) {
       d0.pendingPrivateUpdates.updatedWith(remoteNodeId)(_.map(_ -- lcd.realScids.map(_.toLong)).filter(_.nonEmpty))
     } else {
       d0.pendingPrivateUpdates - remoteNodeId
     }
-    val d = d0.copy(pendingPrivateUpdates = pendingPrivateUpdates1)
+    val d = d0.copy(
+      pendingPrivateUpdates = pendingPrivateUpdates1,
+      privateChannelsByPeer = removePeerChannel(d0.privateChannelsByPeer, remoteNodeId, channelId),
+      privateRealScids = d0.privateRealScids - channelId)
     // NB: we also remove real scids of previous funding transactions that may have been pruned from the commitments.
-    val scid2PrivateChannels1 = (d.scid2PrivateChannels - lcd.aliases.localAlias.toLong -- lcd.realScids.map(_.toLong)).filterNot { case (_, cid) => cid == channelId }
+    val scid2PrivateChannels1 = d.scid2PrivateChannels - lcd.aliases.localAlias.toLong -- lcd.realScids.map(_.toLong) -- d0.privateRealScids.getOrElse(channelId, Set.empty)
     // a local channel has permanently gone down
     if (lcd.realScids.exists(d.channels.contains)) {
       // the channel was public, we will receive (or have already received) a WatchSpent event, that will trigger a clean up of the channel

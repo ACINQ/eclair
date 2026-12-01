@@ -1311,6 +1311,144 @@ class RouterSpec extends BaseRouterSpec {
     assert(pc.toIncomingExtraHop.contains(ExtraHop(x.publicKey, aliases.remoteAlias_opt.get, 25 msat, 150, CltvExpiryDelta(40))))
   }
 
+  test("don't replace a newer channel_update with an older pending channel_update using the real scid") { fixture =>
+    import fixture._
+
+    val sender = TestProbe()
+    val peerConnection = TestProbe()
+    peerConnection.ignoreMsg { case _: TransportHandler.ReadAck => true }
+
+    val x = randomKey()
+    val scid = RealShortChannelId(BlockHeight(420_001), 7, 1)
+    val aliases = ShortIdAliases(ShortChannelId.generateLocalAlias(), Some(ShortChannelId.generateLocalAlias()))
+    val commitments = CommitmentsSpec.makeCommitments(30_000_000 msat, 8_000_000 msat, a, x.publicKey, announcement_opt = None)
+    sender.send(router, ShortChannelIdAssigned(sender.ref, commitments.channelId, announcement_opt = None, aliases, x.publicKey))
+
+    def peerUpdate(scid: ShortChannelId, feeBase: MilliSatoshi, timestampOffset: Long): ChannelUpdate = {
+      makeChannelUpdate(Block.RegtestGenesisBlock.hash, x, a, scid, CltvExpiryDelta(40), htlcMinimumMsat = 0 msat, feeBaseMsat = feeBase, feeProportionalMillionths = 150, htlcMaximumMsat = htlcMaximum, timestamp = update_ga_private.timestamp + timestampOffset)
+    }
+
+    // Our peer first sends a channel_update using the real scid, which we don't know yet: we keep it.
+    val oldUpdate = peerUpdate(scid, 25 msat, 1)
+    peerConnection.send(router, PeerRoutingMessage(peerConnection.ref, x.publicKey, oldUpdate))
+    peerConnection.expectMsg(GossipDecision.NoRelatedChannel(oldUpdate))
+    // It then sends a newer channel_update using our local alias, which we apply.
+    val newUpdate = peerUpdate(aliases.localAlias, 30 msat, 2)
+    peerConnection.send(router, PeerRoutingMessage(peerConnection.ref, x.publicKey, newUpdate))
+    peerConnection.expectMsg(GossipDecision.Accepted(newUpdate))
+
+    // When the funding transaction confirms, we must not replace the newer update with the older one.
+    val fundingConfirmed = LocalFundingStatus.ConfirmedFundingTx(Nil, TxOut(commitments.latest.capacity, Nil), scid, None, None)
+    val commitments1 = commitments.updateLocalFundingStatus(commitments.latest.fundingTxId, fundingConfirmed, None)(akka.event.NoLogging).toOption.get._1
+    sender.send(router, ChannelFundingConfirmed(sender.ref, commitments.channelId, x.publicKey, commitments1.latest.fundingTxId, 0, BlockHeight(420_008), commitments1, commitments))
+    sender.send(router, GetRouterData)
+    inside(sender.expectMsgType[Data]) { data =>
+      assert(data.privateChannels(commitments.channelId).remoteUpdate_opt.contains(newUpdate))
+      val edge = data.graphWithBalances.graph.getEdge(ChannelDesc(aliases.localAlias, x.publicKey, a)).get
+      assert(edge.params == HopRelayParams.FromAnnouncement(newUpdate))
+    }
+  }
+
+  test("keep the latest pending channel_update when all slots are used") { fixture =>
+    import fixture._
+
+    val sender = TestProbe()
+    val peerConnection = TestProbe()
+    peerConnection.ignoreMsg { case _: TransportHandler.ReadAck => true }
+
+    val x = randomKey()
+    val scid = RealShortChannelId(BlockHeight(420_001), 7, 1)
+    val aliases = ShortIdAliases(ShortChannelId.generateLocalAlias(), Some(ShortChannelId.generateLocalAlias()))
+    val commitments = CommitmentsSpec.makeCommitments(30_000_000 msat, 8_000_000 msat, a, x.publicKey, announcement_opt = None)
+    sender.send(router, ShortChannelIdAssigned(sender.ref, commitments.channelId, announcement_opt = None, aliases, x.publicKey))
+
+    def peerUpdate(scid: ShortChannelId, timestampOffset: Long): ChannelUpdate = {
+      makeChannelUpdate(Block.RegtestGenesisBlock.hash, x, a, scid, CltvExpiryDelta(40), htlcMinimumMsat = 0 msat, feeBaseMsat = 25 msat, feeProportionalMillionths = 150, htlcMaximumMsat = htlcMaximum, timestamp = update_ga_private.timestamp + timestampOffset)
+    }
+
+    // Our peer sends channel_updates for channels that we will never know (e.g. its own zombie channels): they use all
+    // the slots that we keep for this peer.
+    (1 to 10).foreach { i =>
+      val u = peerUpdate(RealShortChannelId(BlockHeight(400_000 + i), 1, 0), i)
+      peerConnection.send(router, PeerRoutingMessage(peerConnection.ref, x.publicKey, u))
+      peerConnection.expectMsg(GossipDecision.NoRelatedChannel(u))
+    }
+    // The update for our channel must evict the oldest one instead of being dropped.
+    val update = peerUpdate(scid, 20)
+    peerConnection.send(router, PeerRoutingMessage(peerConnection.ref, x.publicKey, update))
+    peerConnection.expectMsg(GossipDecision.NoRelatedChannel(update))
+
+    val fundingConfirmed = LocalFundingStatus.ConfirmedFundingTx(Nil, TxOut(commitments.latest.capacity, Nil), scid, None, None)
+    val commitments1 = commitments.updateLocalFundingStatus(commitments.latest.fundingTxId, fundingConfirmed, None)(akka.event.NoLogging).toOption.get._1
+    sender.send(router, ChannelFundingConfirmed(sender.ref, commitments.channelId, x.publicKey, commitments1.latest.fundingTxId, 0, BlockHeight(420_008), commitments1, commitments))
+    sender.send(router, GetRouterData)
+    inside(sender.expectMsgType[Data]) { data =>
+      assert(data.privateChannels(commitments.channelId).remoteUpdate_opt.contains(update))
+      assert(data.pendingPrivateUpdates.get(x.publicKey).forall(_.size <= 10))
+    }
+  }
+
+  test("keep private channel indexes consistent when channels close or are announced") { fixture =>
+    import fixture._
+
+    val sender = TestProbe()
+    val x = randomKey()
+    val aliases2 = ShortIdAliases(Alias(42), None)
+    val aliases3 = ShortIdAliases(Alias(43), None)
+    val scid2 = RealShortChannelId(BlockHeight(819_506), 3, 1)
+    val scid3 = RealShortChannelId(BlockHeight(819_507), 4, 0)
+    val announcement2 = channelAnnouncement(scid2, priv_a, x, randomKey(), randomKey())
+    val update2 = makeChannelUpdate(Block.RegtestGenesisBlock.hash, priv_a, x.publicKey, scid2, CltvExpiryDelta(24), htlcMinimumMsat = 0 msat, feeBaseMsat = 50 msat, feeProportionalMillionths = 15, htlcMaximumMsat = htlcMaximum)
+    val commitments2 = CommitmentsSpec.makeCommitments(100_000_000 msat, 0 msat, a, x.publicKey, announcement_opt = None)
+    val commitments3 = CommitmentsSpec.makeCommitments(100_000_000 msat, 0 msat, a, x.publicKey, announcement_opt = None)
+
+    def confirm(commitments: Commitments, scid: RealShortChannelId): Commitments = {
+      val fundingConfirmed = LocalFundingStatus.ConfirmedFundingTx(Nil, TxOut(commitments.latest.capacity, Nil), scid, None, None)
+      commitments.updateLocalFundingStatus(commitments.latest.fundingTxId, fundingConfirmed, None)(akka.event.NoLogging).toOption.get._1
+    }
+
+    def getData(): Data = {
+      sender.send(router, GetRouterData)
+      sender.expectMsgType[Data]
+    }
+
+    // We have two private channels with x, and both get a real scid when their funding transaction confirms.
+    val commitments2a = confirm(commitments2, scid2)
+    val commitments3a = confirm(commitments3, scid3)
+    sender.send(router, ShortChannelIdAssigned(sender.ref, commitments2.channelId, announcement_opt = None, aliases2, x.publicKey))
+    sender.send(router, ChannelFundingConfirmed(sender.ref, commitments2.channelId, x.publicKey, commitments2a.latest.fundingTxId, 0, BlockHeight(819_506), commitments2a, commitments2))
+    sender.send(router, ShortChannelIdAssigned(sender.ref, commitments3.channelId, announcement_opt = None, aliases3, x.publicKey))
+    sender.send(router, ChannelFundingConfirmed(sender.ref, commitments3.channelId, x.publicKey, commitments3a.latest.fundingTxId, 0, BlockHeight(819_507), commitments3a, commitments3))
+    inside(getData()) { data =>
+      assert(data.privateChannelsByPeer.get(x.publicKey).contains(Set(commitments2.channelId, commitments3.channelId)))
+      assert(data.privateRealScids.get(commitments2.channelId).contains(Set(scid2.toLong)))
+      assert(data.privateRealScids.get(commitments3.channelId).contains(Set(scid3.toLong)))
+      assert(data.scid2PrivateChannels.get(scid2.toLong).contains(commitments2.channelId))
+      assert(data.scid2PrivateChannels.get(scid3.toLong).contains(commitments3.channelId))
+    }
+
+    // The first channel is announced and moves from the private channels to the public channels.
+    sender.send(router, LocalChannelUpdate(sender.ref, commitments2.channelId, aliases2, x.publicKey, Some(AnnouncedCommitment(commitments2a.latest.commitment, announcement2)), update2, commitments2a))
+    inside(getData()) { data =>
+      assert(data.channels.contains(scid2))
+      assert(!data.privateChannels.contains(commitments2.channelId))
+      assert(data.privateChannelsByPeer.get(x.publicKey).contains(Set(commitments3.channelId)))
+      assert(!data.privateRealScids.contains(commitments2.channelId))
+      assert(data.privateRealScids.get(commitments3.channelId).contains(Set(scid3.toLong)))
+      assert(!data.scid2PrivateChannels.values.exists(_ == commitments2.channelId))
+    }
+
+    // The second channel closes, and the real scid is not in the closing event (e.g. it was pruned from the commitments):
+    // we must still clean up all the scids we mapped, and stop tracking our peer.
+    sender.send(router, LocalChannelDown(sender.ref, commitments3.channelId, Nil, aliases3, x.publicKey))
+    inside(getData()) { data =>
+      assert(!data.privateChannels.contains(commitments3.channelId))
+      assert(!data.privateChannelsByPeer.contains(x.publicKey))
+      assert(!data.privateRealScids.contains(commitments3.channelId))
+      assert(!data.scid2PrivateChannels.values.exists(_ == commitments3.channelId))
+    }
+  }
+
   test("stream updates to front") { fixture =>
     import fixture._
 

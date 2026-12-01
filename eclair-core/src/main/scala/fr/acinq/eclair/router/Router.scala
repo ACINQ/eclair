@@ -869,6 +869,8 @@ object Router {
                   sync: Map[PublicKey, Syncing], // keep tracks of channel range queries sent to each peer. If there is an entry in the map, it means that there is an ongoing query for which we have not yet received an 'end' message
                   spentChannels: Map[TxId, Set[RealShortChannelId]], // transactions that spend funding txs that are not yet deeply buried
                   pendingPrivateUpdates: Map[PublicKey, Map[Long, ChannelUpdate]] = Map.empty, // channel_updates (indexed by scid) that our peers sent for private channels whose real scid we don't know yet
+                  privateChannelsByPeer: Map[PublicKey, Set[ByteVector32]] = Map.empty, // index of private channels by remote node id, to avoid scanning all private channels
+                  privateRealScids: Map[ByteVector32, Set[Long]] = Map.empty, // real scids that we mapped to each private channel in scid2PrivateChannels, to clean them up without scanning that map
                  ) extends RouterData {
     def resolve(scid: ShortChannelId): Option[KnownChannel] = {
       // let's assume this is a real scid
