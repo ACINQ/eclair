@@ -50,6 +50,8 @@ class LiquidityAdsSpec extends AnyFunSuite {
       (500_000 sat, Some(willFund), None),
       (500_000 sat, None, Some(MissingLiquidityAds(channelId))),
       (500_000 sat, Some(willFund.copy(signature = randomBytes64())), Some(InvalidLiquidityAdsSig(channelId))),
+      // r and s are not below the curve order: libsecp256k1 cannot parse this signature.
+      (500_000 sat, Some(willFund.copy(signature = ByteVector64(ByteVector.fill(64)(0xff)))), Some(InvalidLiquidityAdsSig(channelId))),
       (0 sat, Some(willFund), Some(InvalidLiquidityAdsAmount(channelId, 0 sat, 500_000 sat))),
     )
     testCases.foreach {

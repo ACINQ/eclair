@@ -248,6 +248,31 @@ class OfferManagerSpec extends ScalaTestWithActorTestKit(ConfigFactory.load("app
     handler.expectNoMessage(50 millis)
   }
 
+  test("invalid payment (unparseable signature in payment metadata)") { f =>
+    import f._
+
+    val handler = TestProbe[HandlerCommand]()
+    val amount = 10_000_000 msat
+    val offer = Offer(Some(amount), Some("offer"), nodeParams.nodeId, Features.empty, nodeParams.chainHash)
+    offerManager ! RegisterOffer(offer, Some(nodeParams.privateKey), None, handler.ref)
+    // Request invoice.
+    val payerKey = randomKey()
+    requestInvoice(payerKey, offer, nodeParams.privateKey, amount, offerManager, postman.ref)
+    val invoice = receiveInvoice(f, amount, payerKey, nodeParams.nodeId, handler)
+    // Try paying the invoice with a path_id containing a signature that libsecp256k1 cannot parse (r and s are not
+    // below the curve order): anyone can create a blinded path to us with such a path_id.
+    val paymentPayload = createPaymentPayload(f, invoice)
+    val Some(pathId) = paymentPayload.blindedRecords.get[RouteBlindingEncryptedDataTlv.PathId].map(_.data)
+    val invalidPathId = ByteVector.fill(64)(0xff) ++ pathId.drop(64)
+    val invalidPaymentPayload = paymentPayload.copy(
+      blindedRecords = TlvStream(paymentPayload.blindedRecords.records.filterNot(_.isInstanceOf[RouteBlindingEncryptedDataTlv.PathId]) + RouteBlindingEncryptedDataTlv.PathId(invalidPathId))
+    )
+    offerManager ! ReceivePayment(paymentHandler.ref, invoice.paymentHash, invalidPaymentPayload, amount)
+    // We must reject the payment: otherwise the incoming HTLC stays pending until our peer force-closes.
+    paymentHandler.expectMessageType[RejectPayment]
+    handler.expectNoMessage(50 millis)
+  }
+
   test("invalid payment (plugin handler timeout)", Tag(ShortPaymentTimeout)) { f =>
     import f._
 
