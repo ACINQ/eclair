@@ -102,6 +102,24 @@ class ReputationRecorderSpec extends ScalaTestWithActorTestKit(ConfigFactory.loa
     })
   }
 
+  test("expiry far in the future") { f =>
+    import f._
+
+    val nextNode = randomKey().publicKey
+    // We have a reputation entry for the next node.
+    val added = makeOutgoingHtlcAdded(nextNode, 2000 msat, CltvExpiry(800_010), accountable = false)
+    reputationRecorder ! WrappedOutgoingHtlcAdded(added)
+    reputationRecorder ! WrappedOutgoingHtlcSettled(makeOutgoingHtlcFulfilled(added.add))
+    awaitCond({
+      reputationRecorder ! GetConfidence(replyTo.ref, nextNode, 1000 msat, BlockHeight(800_000), CltvExpiry(800_010), accountable = false)
+      replyTo.expectMessageType[Reputation.Score].outgoingConfidence > 0
+    }, max = 60 seconds)
+    // The expiry comes from an untrusted onion: we must always reply, otherwise the relay would be stuck.
+    reputationRecorder ! GetConfidence(replyTo.ref, nextNode, 1000 msat, BlockHeight(800_000), CltvExpiry(4_000_000_000L), accountable = false)
+    val score = replyTo.expectMessageType[Reputation.Score]
+    assert(score.outgoingConfidence === 0.0 +- 0.000001)
+  }
+
   test("basic attack") { f =>
     import f._
 

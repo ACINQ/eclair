@@ -54,6 +54,13 @@ class ReputationSpec extends AnyFunSuite {
     assert(r.getConfidence(10000 msat, 0, BlockHeight(0), CltvExpiry(2)) === (3.0 / 13) +- 0.001)
   }
 
+  test("expiry far in the future") {
+    val r = Reputation.init(Config(enabled = true, 1 day, 10 minutes))
+    // The expiry may come from the onion's outgoing_cltv_value (tu32), which hasn't been validated yet.
+    assert(r.getConfidence(10000 msat, 0, BlockHeight(800_000), CltvExpiry(4_294_967_295L)) == 0)
+    assert(r.getConfidence(10000 msat, 1, BlockHeight(800_000), CltvExpiry(4_294_967_295L)) == 0)
+  }
+
   test("slow accountable HTLCs") {
     var r = Reputation.init(Config(enabled = true, 1000 day, 1 minute))
     assert(r.getConfidence(100000 msat, 1, BlockHeight(0), CltvExpiry(6), TimestampMilli(0)) == 0)
