@@ -151,6 +151,33 @@ class BlindedPathsResolverSpec extends ScalaTestWithActorTestKit(ConfigFactory.l
     }
   }
 
+  test("resolve route starting at our node (payment info lower than our payment relay)") { f =>
+    import f._
+
+    val probe = TestProbe()
+    val nextNodeId = randomKey().publicKey
+    val edges = Seq(
+      ExtraEdge(nodeParams.nodeId, nextNodeId, RealShortChannelId(BlockHeight(750_000), 3, 7), 600_000 msat, 100, CltvExpiryDelta(144), 1 msat, None),
+      ExtraEdge(nextNodeId, randomKey().publicKey, RealShortChannelId(BlockHeight(700_000), 1, 0), 750_000 msat, 150, CltvExpiryDelta(48), 1 msat, None),
+    )
+    val hops = edges.map(e => ChannelHop(e.shortChannelId, e.sourceNodeId, e.targetNodeId, HopRelayParams.FromHint(e)))
+    val route = BlindedRouteCreation.createBlindedRouteFromHops(hops, hops.last.nextNodeId, hex"deadbeef", 1 msat, CltvExpiry(800_000)).route
+    // The payer provides both the payment_info and our payment_relay: the payment_info should include our relay fees and
+    // expiry delta, but a malicious payer may provide a payment_info that is lower than our payment_relay.
+    val paymentInfo = PaymentInfo(100_000 msat, 10, CltvExpiryDelta(12), 1 msat, 100_000_000 msat, ByteVector.empty)
+    resolver ! Resolve(probe.ref, Seq(PaymentBlindedRoute(route, paymentInfo)))
+    val registerReq = register.expectMsgType[Register.GetNextNodeId]
+    assert(registerReq.shortChannelId == edges.head.shortChannelId)
+    registerReq.replyTo ! Some(nextNodeId)
+    // The payment info of the partial route must never be negative.
+    val resolved = probe.expectMsgType[Seq[ResolvedPath]]
+    assert(resolved.size == 1)
+    assert(resolved.head.route.isInstanceOf[PartialBlindedRoute])
+    assert(resolved.head.paymentInfo.feeBase == 0.msat)
+    assert(resolved.head.paymentInfo.feeProportionalMillionths == 0)
+    assert(resolved.head.paymentInfo.cltvExpiryDelta == CltvExpiryDelta(0))
+  }
+
   test("resolve route starting at our node (wallet node)") { f =>
     import f._
 
