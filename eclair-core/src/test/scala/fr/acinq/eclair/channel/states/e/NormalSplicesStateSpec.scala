@@ -2277,6 +2277,38 @@ class NormalSplicesStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLik
     awaitCond(bob.stateData.asInstanceOf[DATA_NORMAL].spliceStatus == SpliceStatus.NoSplice)
   }
 
+  test("disconnect (tx_complete not received, quiescence timeout after reconnection)") { f =>
+    import f._
+
+    initiateSpliceWithoutSigs(f, spliceIn_opt = Some(SpliceIn(500_000 sat)), spliceOut_opt = Some(SpliceOut(100_000 sat, defaultSpliceOutScriptPubKey)), sendTxComplete = false)
+    bob2alice.expectMsgType[TxComplete]
+    bob2alice.forward(alice)
+    alice2bob.expectMsgType[TxComplete] // Bob doesn't receive Alice's tx_complete
+    alice2bob.expectMsgType[CommitSig] // Bob doesn't receive Alice's commit_sig
+
+    disconnect(f)
+    reconnect(f)
+
+    // We're quiescent after reconnection: Bob is waiting for Alice to ack his tx_abort, and Alice is waiting for Bob's
+    // signatures. If our peer doesn't make progress, we must not stay quiescent forever.
+    bob2alice.expectMsgType[ChannelReady]
+    bob2alice.expectMsgType[TxAbort]
+    alice2bob.expectMsgType[ChannelReady]
+    assert(bob.stateData.asInstanceOf[DATA_NORMAL].spliceStatus == SpliceStatus.SpliceAborted)
+    assert(bob.isTimerActive(Channel.QuiescenceTimeout.toString))
+    assert(alice.stateData.asInstanceOf[DATA_NORMAL].spliceStatus.isInstanceOf[SpliceStatus.SpliceWaitingForSigs])
+    assert(alice.isTimerActive(Channel.QuiescenceTimeout.toString))
+
+    // The timer is cancelled once the splice attempt is aborted.
+    bob2alice.forward(alice)
+    alice2bob.expectMsgType[TxAbort]
+    alice2bob.forward(bob)
+    awaitCond(alice.stateData.asInstanceOf[DATA_NORMAL].spliceStatus == SpliceStatus.NoSplice)
+    awaitCond(bob.stateData.asInstanceOf[DATA_NORMAL].spliceStatus == SpliceStatus.NoSplice)
+    assert(!alice.isTimerActive(Channel.QuiescenceTimeout.toString))
+    assert(!bob.isTimerActive(Channel.QuiescenceTimeout.toString))
+  }
+
   test("disconnect (commit_sig not sent)") { f =>
     import f._
 

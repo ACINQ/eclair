@@ -586,9 +586,45 @@ class NormalQuiescentStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteL
     import f._
     val spliceInit = SpliceInit(channelId(alice), 500_000.sat, FeeratePerKw(253.sat), 0, randomKey().publicKey)
     alice ! spliceInit
-    // quiescence not negotiated
-    alice2bob.expectMsgType[TxAbort]
-    assert(alice.stateData.asInstanceOf[DATA_NORMAL].spliceStatus == SpliceStatus.SpliceAborted)
+    // quiescence not negotiated: alice may have unsigned changes, so she disconnects instead of becoming quiescent
+    alice2bob.expectMsg(Warning(channelId(alice), InvalidSpliceNotQuiescent(channelId(alice)).getMessage))
+    assert(alice.stateData.asInstanceOf[DATA_NORMAL].spliceStatus == SpliceStatus.NoSplice)
+    alicePeer.fishForMessage(3 seconds) {
+      case Peer.Disconnect(nodeId, _) if nodeId == alice.underlyingActor.remoteNodeId => true
+      case _ => false
+    }
+  }
+
+  private def testUnsolicitedSpliceMessageWithUnsignedHtlc(f: FixtureParam, msg: LightningMessage): Unit = {
+    import f._
+    // alice signs a first htlc, and waits for bob's revocation
+    addHtlc(50_000_000 msat, alice, bob, alice2bob, bob2alice)
+    alice ! CMD_SIGN()
+    alice2bob.expectMsgType[CommitSig]
+    alice2bob.forward(bob)
+    val bobRevocation = bob2alice.expectMsgType[RevokeAndAck]
+    // alice relays a second htlc, that she cannot sign until she receives bob's revocation
+    val (_, htlc) = addHtlc(40_000_000 msat, alice, bob, alice2bob, bob2alice)
+    // bob sends a splice message without negotiating quiescence
+    alice ! msg
+    alice2bob.expectMsg(Warning(channelId(alice), InvalidSpliceNotQuiescent(channelId(alice)).getMessage))
+    assert(!alice.stateData.asInstanceOf[DATA_NORMAL].spliceStatus.isQuiescent)
+    // alice must still sign the second htlc when she receives bob's revocation
+    bob2alice.forward(alice, bobRevocation)
+    alice2bob.expectMsgType[CommitSig]
+    assert(alice.stateData.asInstanceOf[DATA_NORMAL].commitments.latest.nextRemoteCommit_opt.exists(_.spec.htlcs.exists(_.add.id == htlc.id)))
+    alicePeer.fishForMessage(3 seconds) {
+      case Peer.Disconnect(nodeId, _) if nodeId == alice.underlyingActor.remoteNodeId => true
+      case _ => false
+    }
+  }
+
+  test("receive SpliceInit when channel is not quiescent and has unsigned htlcs") { f =>
+    testUnsolicitedSpliceMessageWithUnsignedHtlc(f, SpliceInit(channelId(f.alice), 500_000.sat, FeeratePerKw(253.sat), 0, randomKey().publicKey))
+  }
+
+  test("receive TxInitRbf when channel is not quiescent and has unsigned htlcs") { f =>
+    testUnsolicitedSpliceMessageWithUnsignedHtlc(f, TxInitRbf(channelId(f.alice), 0, FeeratePerKw(253.sat), 500_000.sat, requireConfirmedInputs = false, None))
   }
 
 }
