@@ -159,6 +159,17 @@ class FailureMessageCodecsSpec extends AnyFunSuite {
     }
   }
 
+  test("encode failure onion packet larger than 256 bytes") {
+    val codec = failureOnionCodec(Hmac256(ByteVector32.Zeroes))
+    // Trampoline nodes relay failure messages created by downstream nodes, which may be larger than 256 bytes.
+    val failure = IncorrectOrUnknownPaymentDetails(100 msat, BlockHeight(800_000), TlvStream(Set.empty[FailureMessageTlv], Set(GenericTlv(UInt64(34001), ByteVector.fill(300)(128)))))
+    val encoded = codec.encode(failure).require.bytes
+    // We don't add any padding: mac (32 bytes) + failure_len (2 bytes) + failure + pad_len (2 bytes).
+    assert(encoded.length == 32 + 2 + failureMessageCodec.encode(failure).require.bytes.length + 2)
+    assert(encoded.takeRight(2) == hex"0000")
+    assert(codec.decode(encoded.bits).require.value == failure)
+  }
+
   test("decode invalid failure onion packet") {
     val codec = failureOnionCodec(Hmac256(ByteVector32.Zeroes))
     val testCases = Seq(
