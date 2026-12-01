@@ -48,6 +48,7 @@ import java.net.InetSocketAddress
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.util.UUID
+import scala.concurrent.duration.FiniteDuration
 
 /**
  * Minimal serializer that only does serialization, not deserialization, and does not depend on external formats.
@@ -172,6 +173,10 @@ object TimestampMilliSerializer extends ConvertClassSerializer[TimestampMilli](t
 ))
 // @formatter:on
 
+object FiniteDurationSerializer extends MinimalSerializer({
+  case d: FiniteDuration => JLong(d.toMillis)
+})
+
 object BtcSerializer extends MinimalSerializer({
   case x: Btc => JDecimal(x.toDouble)
 })
@@ -260,7 +265,7 @@ object TransactionSerializer extends MinimalSerializer({
 })
 
 object KeyPathSerializer extends MinimalSerializer({
-  case x: KeyPath => JArray(x.path.map(x => JLong(x)).toList)
+  case x: KeyPath => JString(x.keyPath.asString('h'))
 })
 
 object TransactionWithInputInfoSerializer extends MinimalSerializer({
@@ -763,6 +768,7 @@ object JsonSerializers {
     UInt64Serializer +
     TimestampSecondSerializer +
     TimestampMilliSerializer +
+    FiniteDurationSerializer +
     BtcSerializer +
     SatoshiSerializer +
     MilliSatoshiSerializer +

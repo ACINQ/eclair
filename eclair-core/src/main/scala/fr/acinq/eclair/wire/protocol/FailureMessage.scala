@@ -181,7 +181,9 @@ object FailureMessageCodecs {
   private def failureOnionPayload(payloadAndPadLength: Int): Codec[FailureMessage] = Codec(
     encoder = f => variableSizeBytes(uint16, failureMessageCodec).encode(f).flatMap(bits => {
       val payloadLength = bits.bytes.length - 2
-      val padLen = payloadAndPadLength - payloadLength
+      // Failure messages relayed from downstream nodes (e.g. by trampoline nodes) may be larger than the target size:
+      // Bolt 4 only requires a minimum size, so we simply don't add padding in that case.
+      val padLen = (payloadAndPadLength - payloadLength).max(0)
       variableSizeBytes(uint16, bytes).encode(ByteVector.fill(padLen)(0)).map(pad => bits ++ pad)
     }),
     // We accept payloads of any size in case more space is needed for future failure messages.

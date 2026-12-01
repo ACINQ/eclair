@@ -16,7 +16,7 @@
 
 package fr.acinq.eclair.router
 
-import fr.acinq.bitcoin.scalacompat.Block
+import fr.acinq.bitcoin.scalacompat.{Block, ByteVector64}
 import fr.acinq.bitcoin.scalacompat.Crypto.{PrivateKey, PublicKey}
 import fr.acinq.eclair.TestConstants.Alice
 import fr.acinq.eclair.RealShortChannelId
@@ -139,6 +139,21 @@ class AnnouncementsSpec extends AnyFunSuite {
     val annInboundFees = makeChannelUpdate(Block.RegtestGenesisBlock.hash, Alice.nodeParams.privateKey, randomKey().publicKey, ShortChannelId(45561L), Alice.nodeParams.channelConf.expiryDelta, Alice.nodeParams.channelConf.htlcMinimum, Alice.nodeParams.relayParams.publicChannelFees.feeBase, Alice.nodeParams.relayParams.publicChannelFees.feeProportionalMillionths, 500000000 msat, inboundFees_opt = Some(InboundFees(1 msat, 1)))
     assert(checkSig(annInboundFees, Alice.nodeParams.nodeId))
     assert(!checkSig(annInboundFees.copy(tlvStream = TlvStream.empty), Alice.nodeParams.nodeId))
+  }
+
+  test("reject signatures that cannot be parsed") {
+    // r and s are not below the curve order: libsecp256k1 cannot parse this signature.
+    val unparseableSig = ByteVector64(ByteVector.fill(64)(0xff))
+    val update = makeChannelUpdate(Block.RegtestGenesisBlock.hash, Alice.nodeParams.privateKey, randomKey().publicKey, ShortChannelId(45561L), Alice.nodeParams.channelConf.expiryDelta, Alice.nodeParams.channelConf.htlcMinimum, Alice.nodeParams.relayParams.publicChannelFees.feeBase, Alice.nodeParams.relayParams.publicChannelFees.feeProportionalMillionths, 500000000 msat)
+    assert(!checkSig(update.copy(signature = unparseableSig), Alice.nodeParams.nodeId))
+    val nodeAnn = makeNodeAnnouncement(Alice.nodeParams.privateKey, Alice.nodeParams.alias, Alice.nodeParams.color, Alice.nodeParams.publicAddresses, Alice.nodeParams.features.nodeAnnouncementFeatures())
+    assert(!checkSig(nodeAnn.copy(signature = unparseableSig)))
+    val (node_a, node_b, bitcoin_a, bitcoin_b) = (randomKey(), randomKey(), randomKey(), randomKey())
+    val witness = generateChannelAnnouncementWitness(Block.RegtestGenesisBlock.hash, RealShortChannelId(42), node_a.publicKey, node_b.publicKey, bitcoin_a.publicKey, bitcoin_b.publicKey, Features.empty)
+    val channelAnn = makeChannelAnnouncement(Block.RegtestGenesisBlock.hash, RealShortChannelId(42), node_a.publicKey, node_b.publicKey, bitcoin_a.publicKey, bitcoin_b.publicKey, signChannelAnnouncement(witness, node_a), signChannelAnnouncement(witness, node_b), signChannelAnnouncement(witness, bitcoin_a), signChannelAnnouncement(witness, bitcoin_b))
+    assert(checkSigs(channelAnn))
+    assert(!checkSigs(channelAnn.copy(nodeSignature1 = unparseableSig)))
+    assert(!checkSigs(channelAnn.copy(bitcoinSignature2 = unparseableSig)))
   }
 
   test("check flags") {

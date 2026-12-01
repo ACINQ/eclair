@@ -27,6 +27,7 @@ import fr.acinq.eclair.{BlockHeight, CltvExpiry, MilliSatoshi}
 
 import scala.collection.mutable
 import scala.concurrent.duration.DurationInt
+import scala.util.{Failure, Success, Try}
 
 object ReputationRecorder {
   // @formatter:off
@@ -66,7 +67,13 @@ class ReputationRecorder(context: ActorContext[ReputationRecorder.Command], conf
     Behaviors.receiveMessage {
       case GetConfidence(replyTo, remoteNodeId, fee, currentBlockHeight, expiry, accountable) =>
         val accountability = if (accountable) 1 else 0
-        val outgoingConfidence = outgoingReputations.get(remoteNodeId).map(_.getConfidence(fee, accountability, currentBlockHeight, expiry)).getOrElse(0.0)
+        // We must always reply, otherwise the payment waiting for this score would be stuck.
+        val outgoingConfidence = Try(outgoingReputations.get(remoteNodeId).map(_.getConfidence(fee, accountability, currentBlockHeight, expiry)).getOrElse(0.0)) match {
+          case Success(confidence) => confidence
+          case Failure(t) =>
+            log.error(s"cannot compute confidence for remoteNodeId=$remoteNodeId fee=$fee expiry=$expiry: ", t)
+            0.0
+        }
         replyTo ! Reputation.Score(outgoingConfidence, accountable)
         Behaviors.same
 

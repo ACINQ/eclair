@@ -19,7 +19,8 @@ package fr.acinq.eclair.json
 import akka.actor.ActorRef
 import akka.testkit.TestProbe
 import fr.acinq.bitcoin.scalacompat.Crypto.{PrivateKey, PublicKey}
-import fr.acinq.bitcoin.scalacompat.{Block, Btc, ByteVector32, ByteVector64, DeterministicWallet, OutPoint, Satoshi, SatoshiLong, Transaction, TxHash, TxId, TxOut}
+import fr.acinq.bitcoin.scalacompat.DeterministicWallet.KeyPath
+import fr.acinq.bitcoin.scalacompat.{Block, Btc, ByteVector32, ByteVector64, DeterministicWallet, OutPoint, Satoshi, SatoshiLong, Transaction, TxHash, TxId, TxOut, addressToPublicKeyScript}
 import fr.acinq.eclair._
 import fr.acinq.eclair.balance.CheckBalance
 import fr.acinq.eclair.balance.CheckBalance.{GlobalBalance, MainAndHtlcBalance}
@@ -30,7 +31,7 @@ import fr.acinq.eclair.crypto.{ShaChain, Sphinx}
 import fr.acinq.eclair.db.OfferData
 import fr.acinq.eclair.io.Peer
 import fr.acinq.eclair.io.Peer.PeerInfo
-import fr.acinq.eclair.payment.{ChannelPaymentRelayed, Invoice, PaymentEvent}
+import fr.acinq.eclair.payment.{ChannelPaymentRelayed, Invoice, PaymentEvent, PaymentFailed, UnreadableRemoteFailure}
 import fr.acinq.eclair.transactions.Transactions._
 import fr.acinq.eclair.transactions.{CommitmentSpec, IncomingHtlc, OutgoingHtlc, Transactions}
 import fr.acinq.eclair.wire.internal.channel.ChannelCodecs
@@ -42,6 +43,7 @@ import scodec.bits._
 
 import java.net.InetAddress
 import java.util.{Currency, UUID}
+import scala.concurrent.duration.DurationInt
 
 class JsonSerializersSpec extends TestKitBaseClass with AnyFunSuiteLike with Matchers {
 
@@ -163,7 +165,7 @@ class JsonSerializersSpec extends TestKitBaseClass with AnyFunSuiteLike with Mat
         |       "channelFeatures": [],
         |       "localParams": {
         |         "nodeId": "031b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
-        |         "fundingKeyPath": [42],
+        |         "fundingKeyPath": "m/42",
         |         "initialRequestedChannelReserve_opt": 1000,
         |         "isChannelOpener": true,
         |         "paysCommitTxFees" : true,
@@ -528,6 +530,21 @@ class JsonSerializersSpec extends TestKitBaseClass with AnyFunSuiteLike with Mat
     JsonSerializers.serialization.write(BlockHeight(123456))(JsonSerializers.formats) shouldBe "123456"
   }
 
+  test("serialize payment failed with unreadable remote failure") {
+    val remoteNodeId = PublicKey(hex"02d0ef21f4b5f5b6d4ad3fb5e4fcb6d56d6e1ef6d7d6dc0c19a5d3ba5d2c2c5f7e")
+    val failure = UnreadableRemoteFailure(
+      amount = 1000 msat,
+      route = Nil,
+      e = Sphinx.CannotDecryptFailurePacket(hex"deadbeef", None),
+      startedAt = TimestampMilli(1633357961456L),
+      failedAt = TimestampMilli(1633357962456L),
+      holdTimes = Seq(Sphinx.HoldTime(500 millis, remoteNodeId), Sphinx.HoldTime(1200 millis, remoteNodeId))
+    )
+    val paymentFailed = PaymentFailed(UUID.fromString("487da196-a4dc-4b1e-92b4-3e5e905e9f3f"), ByteVector32.Zeroes, Seq(failure), TimestampMilli(1633357961456L), TimestampMilli(1633357962456L))
+    val json = JsonSerializers.serialization.write(paymentFailed)(JsonSerializers.formats)
+    assert(json.contains(s""""holdTimes":[{"duration":500,"remoteNodeId":"$remoteNodeId"},{"duration":1200,"remoteNodeId":"$remoteNodeId"}]"""))
+  }
+
   /** utility method that strips line breaks in the expected json */
   def assertJsonEquals(actual: String, expected: String): Unit = {
     val cleanedExpected = expected
@@ -537,4 +554,23 @@ class JsonSerializersSpec extends TestKitBaseClass with AnyFunSuiteLike with Mat
     assert(actual == cleanedExpected)
   }
 
+  test("serialize key path as a string") {
+    val master = DeterministicWallet.generate(ByteVector.fromValidHex("01" * 32))
+    val path = List(3278558947L, 3908113959L, 2867807599L, 3986451686L, 965856826L, 1628259292L, 1652967911L, 1720819212L, 2147483649L)
+    val keyPath = KeyPath(path)
+    val key1 = master.derivePrivateKey(keyPath)
+    val key2 = master.derivePrivateKey(path)
+    assert(key1 == key2)
+
+    // this is how our key path was serialized: as a list of longs, without taking into account index hardening
+    val oldPathAsString = "3278558947/3908113959/2867807599/3986451686/965856826/1628259292/1652967911/1720819212/2147483649"
+    intercept[IllegalArgumentException] {
+      KeyPath(oldPathAsString)
+    }
+
+    val newPathAsString = JsonSerializers.serialization.write(keyPath)(JsonSerializers.formats).stripPrefix("\"").stripSuffix("\"")
+    assert(newPathAsString == "m/1131075299h/1760630311h/720323951h/1838968038h/965856826/1628259292/1652967911/1720819212/1h")
+    val keyPath1 = KeyPath(newPathAsString)
+    assert(keyPath1 == keyPath)
+  }
 }

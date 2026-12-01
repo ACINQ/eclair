@@ -42,6 +42,7 @@ import fr.acinq.eclair.io._
 import fr.acinq.eclair.message.{OnionMessages, Postman}
 import fr.acinq.eclair.payment._
 import fr.acinq.eclair.payment.offer.{OfferCreator, OfferManager}
+import fr.acinq.eclair.payment.receive.MultiPartHandler.CreateInvoiceActor.{Bolt11InvoiceFailure, Bolt11InvoiceResponse, Bolt11InvoiceSuccess}
 import fr.acinq.eclair.payment.receive.MultiPartHandler.ReceiveStandardPayment
 import fr.acinq.eclair.payment.relay.Relayer.{ChannelBalance, GetOutgoingChannels, InboundFees, OutgoingChannels, RelayFees}
 import fr.acinq.eclair.payment.send.PaymentInitiator._
@@ -403,7 +404,11 @@ class EclairImpl(val appKit: Kit) extends Eclair with Logging with SpendFromChan
     }
     for {
       routingHints <- getInvoiceRoutingHints(privateChannelIds_opt)
-      invoice <- appKit.paymentHandler.toTyped.ask[Bolt11Invoice](ref => ReceiveStandardPayment(ref, amount_opt, description, expire_opt, routingHints, fallbackAddress_opt, paymentPreimage_opt))
+      response <- appKit.paymentHandler.toTyped.ask[Bolt11InvoiceResponse](ref => ReceiveStandardPayment(ref, amount_opt, description, expire_opt, routingHints, fallbackAddress_opt, paymentPreimage_opt))
+      invoice <- response match {
+        case Bolt11InvoiceSuccess(invoice) => Future.successful(invoice)
+        case Bolt11InvoiceFailure(_, error) => Future.failed(error)
+      }
     } yield invoice
   }
 
@@ -411,7 +416,17 @@ class EclairImpl(val appKit: Kit) extends Eclair with Logging with SpendFromChan
     privateChannelIds_opt match {
       case Some(channelIds) =>
         (appKit.router ? GetRouterData).mapTo[Router.Data].map {
-          d => channelIds.flatMap(cid => d.privateChannels.get(cid)).flatMap(_.toIncomingExtraHop).map(hop => hop :: Nil)
+          d =>
+            channelIds.flatMap(cid => d.privateChannels.get(cid)).flatMap { pc =>
+              if (pc.remoteUpdate_opt.isEmpty) {
+                logger.warn(s"cannot include private channelId=${pc.channelId} in invoice routing hints: we don't have the channel_update of remoteNodeId=${pc.remoteNodeId}")
+              }
+              if (pc.aliases.remoteAlias_opt.isEmpty) {
+                // We would otherwise leak the real scid of the channel.
+                logger.warn(s"cannot include private channelId=${pc.channelId} in invoice routing hints: remoteNodeId=${pc.remoteNodeId} did not send us an alias for this channel")
+              }
+              pc.toIncomingExtraHop
+            }.map(hop => hop :: Nil)
         }
       case None => Future.successful(Nil)
     }

@@ -255,7 +255,9 @@ case class CommitTxIds(localCommitTxId: TxId, remoteCommitTxId: TxId, nextRemote
  *                                - commitments that share the same index are rbfed
  * @param firstRemoteCommitIndex index of the first remote commitment we signed that spends the funding transaction.
  *                               Once the funding transaction confirms, our peer won't be able to publish revoked
- *                               commitments with lower commitment indices.
+ *                               commitments that only spend the previous funding transaction. Commitments signed for
+ *                               earlier attempts to negotiate the same funding transaction may have lower indices, but
+ *                               not lower than the first remote commitment index of the previous funding transaction.
  */
 case class Commitment(fundingTxIndex: Long,
                       firstRemoteCommitIndex: Long,

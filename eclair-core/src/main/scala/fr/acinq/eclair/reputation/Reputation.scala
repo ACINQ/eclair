@@ -36,10 +36,12 @@ case class PastScore(weight: Double, score: Double, lastSettlementAt: TimestampM
 /** We're relaying that HTLC and are waiting for it to settle. */
 case class PendingHtlc(fee: MilliSatoshi, accountability: Int, startedAt: TimestampMilli, expiry: CltvExpiry) {
   def weight(now: TimestampMilli, minDuration: FiniteDuration, currentBlockHeight: BlockHeight): Double = {
-    val alreadyPending = now - startedAt
-    val untilExpiry = (expiry.toLong - currentBlockHeight.toLong) * 10.minutes
-    val duration = alreadyPending + untilExpiry
-    fee.toLong.toDouble * (duration / minDuration)
+    // The expiry may come from an untrusted onion (outgoing_cltv_value) that hasn't been validated yet: we use doubles
+    // instead of a FiniteDuration, which would overflow (and throw) for expiries more than ~292 years in the future.
+    val alreadyPendingNanos = (now - startedAt).toNanos.toDouble
+    val untilExpiryNanos = (expiry.toLong - currentBlockHeight.toLong).toDouble * 10.minutes.toNanos
+    val durationNanos = alreadyPendingNanos + untilExpiryNanos
+    fee.toLong.toDouble * (durationNanos / minDuration.toNanos)
   }
 }
 

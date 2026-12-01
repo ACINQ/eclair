@@ -22,8 +22,9 @@ import akka.testkit.{TestFSMRef, TestProbe}
 import com.softwaremill.quicklens.ModifyPimp
 import fr.acinq.bitcoin.ScriptFlags
 import fr.acinq.bitcoin.scalacompat.NumericSatoshi.abs
-import fr.acinq.bitcoin.scalacompat.{ByteVector32, Crypto, Satoshi, SatoshiLong, Transaction}
+import fr.acinq.bitcoin.scalacompat.{ByteVector32, Crypto, OutPoint, Satoshi, SatoshiLong, Transaction}
 import fr.acinq.eclair._
+import fr.acinq.eclair.blockchain.OnChainWallet.FundTransactionResponse
 import fr.acinq.eclair.blockchain.bitcoind.ZmqWatcher._
 import fr.acinq.eclair.blockchain.fee.FeeratePerKw
 import fr.acinq.eclair.blockchain.{NewTransaction, SingleKeyOnChainWallet}
@@ -52,6 +53,8 @@ import org.scalatest.funsuite.FixtureAnyFunSuiteLike
 import org.scalatest.time.SpanSugar.convertIntToGrainOfTime
 import org.scalatest.{Outcome, Tag}
 import scodec.bits.HexStringSyntax
+
+import scala.concurrent.{Await, ExecutionContext, Future}
 
 /**
  * Created by PM on 23/12/2022.
@@ -295,6 +298,24 @@ class NormalSplicesStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLik
     val aliceScid_opt = alice.commitments.all.find(_.fundingTxId == fundingTx.txid).flatMap(_.shortChannelId_opt)
     val bobScid_opt = bob.commitments.all.find(_.fundingTxId == fundingTx.txid).flatMap(_.shortChannelId_opt)
     aliceScid_opt.orElse(bobScid_opt)
+  }
+
+  /**
+   * A wallet that funds a given transaction with the same inputs every time it is asked to: it lets us negotiate the
+   * exact same splice transaction several times.
+   */
+  private class RepeatableWallet extends SingleKeyOnChainWallet {
+    private val fundedTxs = collection.mutable.Map.empty[Transaction, FundTransactionResponse]
+
+    override def fundTransaction(tx: Transaction, feeRate: FeeratePerKw, replaceable: Boolean, changePosition: Option[Int], externalInputsWeight: Map[OutPoint, Long], minInputConfirmations_opt: Option[Int], feeBudget_opt: Option[Satoshi])(implicit ec: ExecutionContext): Future[FundTransactionResponse] = synchronized {
+      fundedTxs.get(tx) match {
+        case Some(response) => Future.successful(response)
+        case None =>
+          val response = Await.result(super.fundTransaction(tx, feeRate, replaceable, changePosition, externalInputsWeight, minInputConfirmations_opt, feeBudget_opt), 10 seconds)
+          fundedTxs += (tx -> response)
+          Future.successful(response)
+      }
+    }
   }
 
   case class TestHtlcs(aliceToBob: Seq[(ByteVector32, UpdateAddHtlc)], bobToAlice: Seq[(ByteVector32, UpdateAddHtlc)])
@@ -1535,7 +1556,8 @@ class NormalSplicesStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLik
     bob2blockchain.expectMsg(UnwatchFundingSpent(fundingInput.txid, fundingInput.index.toInt))
     bob2alice.expectMsgTypeHaving[SpliceLocked](_.fundingTxId == fundingTx1.txid)
     bob2alice.forward(alice)
-    bobEvents.expectMsg(ForgetHtlcInfos(initialState.channelId, initialState.commitments.localCommitIndex))
+    // We only forget the htlc data from before the parent funding tx (the initial funding tx here).
+    bobEvents.expectMsg(ForgetHtlcInfos(initialState.channelId, 0))
     aliceEvents.expectNoMessage(100 millis)
 
     val fundingTx2 = initiateSplice(f, spliceIn_opt = Some(SpliceIn(500_000 sat)))
@@ -1548,7 +1570,7 @@ class NormalSplicesStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLik
     alice ! WatchFundingConfirmedTriggered(BlockHeight(400000), 42, fundingTx1)
     alice2bob.expectMsgType[SpliceLocked]
     alice2bob.forward(bob)
-    aliceEvents.expectMsg(ForgetHtlcInfos(initialState.channelId, initialState.commitments.remoteCommitIndex))
+    aliceEvents.expectMsg(ForgetHtlcInfos(initialState.channelId, 0))
     aliceEvents.expectAvailableBalanceChanged(balance = 1_275_000_000.msat, capacity = 2_000_000.sat)
     bobEvents.expectAvailableBalanceChanged(balance = 650_000_000.msat, capacity = 2_000_000.sat)
     aliceEvents.expectNoMessage(100 millis)
@@ -1589,6 +1611,147 @@ class NormalSplicesStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLik
       case e: ChannelReadyForPayments => e.fundingTxIndex == 2
       case _ => false
     }
+  }
+
+  test("negotiate the same splice transaction after an aborted attempt") { () =>
+    val tags = Set(ChannelStateTestsTags.DualFunding)
+    val f = init(tags = tags, walletB_opt = Some(new RepeatableWallet()))
+    import f._
+
+    reachNormal(f, tags)
+    alice2bob.ignoreMsg { case _: ChannelUpdate => true }
+    bob2alice.ignoreMsg { case _: ChannelUpdate => true }
+    awaitCond(alice.stateName == NORMAL && bob.stateName == NORMAL)
+    val channelId = alice.stateData.asInstanceOf[DATA_NORMAL].channelId
+    val aliceEvents = TestProbe()
+    systemA.eventStream.subscribe(aliceEvents.ref, classOf[ForgetHtlcInfos])
+
+    def spliceStatus(node: TestFSMRef[ChannelState, ChannelData, Channel]): SpliceStatus = node.stateData.asInstanceOf[DATA_NORMAL].spliceStatus
+
+    def aliceSigningSession(): InteractiveTxSigningSession.WaitingForSigs = {
+      awaitCond(spliceStatus(alice).isInstanceOf[SpliceStatus.SpliceWaitingForSigs])
+      spliceStatus(alice).asInstanceOf[SpliceStatus.SpliceWaitingForSigs].signingSession
+    }
+
+    // Bob is the splice initiator, and Alice doesn't contribute to the splice transaction.
+    val htlcs = setupHtlcs(f)
+
+    // First attempt: Alice signs Bob's commitment, which spends the splice transaction and contains all HTLCs.
+    // Bob never sends his commit_sig and the attempt is aborted.
+    val sender1 = initiateSpliceWithoutSigs(bob, alice, bob2alice, alice2bob, Some(SpliceIn(500_000 sat)), None, None, sendTxComplete = true)
+    val spliceTxId = aliceSigningSession().fundingTxId
+    awaitCond(spliceStatus(bob).isInstanceOf[SpliceStatus.SpliceWaitingForSigs])
+    val aliceCommitSig1 = alice2bob.expectMsgType[CommitSig]
+    bob2alice.expectMsgType[CommitSig] // Bob doesn't send his commit_sig
+    alice2bob.forward(bob, aliceCommitSig1)
+    // Bob now holds a commitment for T that is signed by both of them.
+    val bobStaleLocalCommit = awaitAssert({
+      spliceStatus(bob).asInstanceOf[SpliceStatus.SpliceWaitingForSigs].signingSession.localCommit.toOption.get
+    })
+    sender1.expectMsgType[RES_SPLICE]
+    val staleCommitIndex = aliceSigningSession().remoteCommit.index
+    alice ! TxAbort(channelId, "changed my mind")
+    bob ! TxAbort(channelId, "changed my mind")
+    alice2bob.expectMsgType[TxAbort]
+    bob2alice.expectMsgType[TxAbort]
+    awaitCond(spliceStatus(alice) == SpliceStatus.NoSplice && spliceStatus(bob) == SpliceStatus.NoSplice)
+
+    // The channel moves forward: all HTLCs are settled, and the commitment signed during the first attempt is revoked.
+    htlcs.aliceToBob.foreach { case (preimage, add) => fulfillHtlc(add.id, preimage, bob, alice, bob2alice, alice2bob) }
+    htlcs.bobToAlice.foreach { case (preimage, add) => fulfillHtlc(add.id, preimage, alice, bob, alice2bob, bob2alice) }
+    crossSign(bob, alice, bob2alice, alice2bob)
+    assert(alice.stateData.asInstanceOf[DATA_NORMAL].commitments.remoteCommitIndex >= staleCommitIndex + 1)
+
+    // The exact same splice transaction is negotiated again. The order of inputs and outputs depends on the serial ids
+    // that are randomly chosen, so we need a few attempts before getting the same transaction.
+    var replayedTx_opt = Option.empty[Transaction]
+    var attempts = 0
+    while (replayedTx_opt.isEmpty) {
+      attempts += 1
+      assert(attempts <= 100, "could not negotiate the same splice transaction again")
+      val sender = initiateSpliceWithoutSigs(bob, alice, bob2alice, alice2bob, Some(SpliceIn(500_000 sat)), None, None, sendTxComplete = true)
+      if (aliceSigningSession().fundingTxId == spliceTxId) {
+        replayedTx_opt = Some(exchangeSpliceSigs(bob, alice, bob2alice, alice2bob, sender))
+      } else {
+        alice2bob.expectMsgType[CommitSig]
+        bob2alice.expectMsgType[CommitSig]
+        alice ! TxAbort(channelId, "try again")
+        bob ! TxAbort(channelId, "try again")
+        alice2bob.expectMsgType[TxAbort]
+        bob2alice.expectMsgType[TxAbort]
+        awaitCond(spliceStatus(alice) == SpliceStatus.NoSplice && spliceStatus(bob) == SpliceStatus.NoSplice)
+      }
+    }
+    val spliceTx = replayedTx_opt.get
+    assert(spliceTx.txid == spliceTxId)
+
+    // The splice transaction confirms: we apply the cleanup of htlc data requested by Alice.
+    alice ! WatchFundingConfirmedTriggered(BlockHeight(400000), 42, spliceTx)
+    val forget = aliceEvents.expectMsgType[ForgetHtlcInfos]
+    val aliceDb = alice.underlyingActor.nodeParams.db.channels
+    aliceDb.markHtlcInfosForRemoval(forget.channelId, forget.beforeCommitIndex)
+    aliceDb.removeHtlcInfos(100_000)
+
+    // Bob publishes the commitment signed during the first attempt, which spends the confirmed splice.
+    val bobCommitment = bob.stateData.asInstanceOf[DATA_NORMAL].commitments.latest
+    assert(bobCommitment.fundingTxId == spliceTxId)
+    val bobStaleCommitTx = bobCommitment.commitment.copy(localCommit = bobStaleLocalCommit).fullySignedLocalCommitTx(bob.stateData.asInstanceOf[DATA_NORMAL].commitments.channelParams, bob.underlyingActor.channelKeys)
+    alice ! WatchFundingSpentTriggered(bobStaleCommitTx)
+    awaitCond(alice.stateName == CLOSING)
+    // Alice must be able to claim every HTLC output of that revoked commitment.
+    val revoked = alice.stateData.asInstanceOf[DATA_CLOSING].revokedCommitPublished.head
+    assert(revoked.commitTx.txid == bobStaleCommitTx.txid)
+    assert(revoked.htlcOutputs.size == htlcs.aliceToBob.size + htlcs.bobToAlice.size)
+  }
+
+  test("keep htlc data from the parent funding tx when a splice confirms", Tag(ChannelStateTestsTags.NoMaxHtlcValueInFlight), Tag(DontRequireConfirmedInputsForSplicing)) { f =>
+    import f._
+
+    // We keep the htlc data of every commitment signed since the parent funding tx was created, and not only since the
+    // first commitment of the splice transaction.
+    val aliceEvents = TestProbe()
+    systemA.eventStream.subscribe(aliceEvents.ref, classOf[ForgetHtlcInfos])
+    systemA.eventStream.subscribe(aliceEvents.ref, classOf[ChannelFundingCreated])
+
+    def firstRemoteCommitIndex(fundingTxIndex: Long): Long = alice.stateData.asInstanceOf[DATA_NORMAL].commitments.all.find(_.fundingTxIndex == fundingTxIndex).get.firstRemoteCommitIndex
+
+    def confirmSplice(fundingTx: Transaction): Unit = {
+      bob ! WatchFundingConfirmedTriggered(BlockHeight(400000), 42, fundingTx)
+      bob2alice.expectMsgType[SpliceLocked]
+      bob2alice.forward(alice)
+      alice ! WatchFundingConfirmedTriggered(BlockHeight(400000), 42, fundingTx)
+      alice2bob.expectMsgType[SpliceLocked]
+      alice2bob.forward(bob)
+      // We don't care about the other messages sent to the blockchain watcher.
+      alice2blockchain.receiveWhile(100 millis) { case _ => () }
+      bob2blockchain.receiveWhile(100 millis) { case _ => () }
+    }
+
+    val channelId = alice.stateData.asInstanceOf[DATA_NORMAL].channelId
+    for (_ <- 1 to 3) {
+      addHtlc(10_000_000 msat, alice, bob, alice2bob, bob2alice)
+      crossSign(alice, bob, alice2bob, bob2alice)
+    }
+    val fundingTx1 = initiateSplice(f, spliceIn_opt = Some(SpliceIn(500_000 sat)))
+    checkWatchConfirmed(f, fundingTx1)
+    aliceEvents.expectMsgType[ChannelFundingCreated]
+    // The channel has moved forward since the initial funding tx, which is its own parent.
+    val firstIndex1 = firstRemoteCommitIndex(1)
+    assert(firstIndex1 > 0)
+    confirmSplice(fundingTx1)
+    aliceEvents.expectMsg(ForgetHtlcInfos(channelId, 0))
+
+    for (_ <- 1 to 3) {
+      addHtlc(10_000_000 msat, alice, bob, alice2bob, bob2alice)
+      crossSign(alice, bob, alice2bob, bob2alice)
+    }
+    val fundingTx2 = initiateSplice(f, spliceIn_opt = Some(SpliceIn(500_000 sat)))
+    checkWatchConfirmed(f, fundingTx2)
+    aliceEvents.expectMsgType[ChannelFundingCreated]
+    assert(firstRemoteCommitIndex(2) > firstIndex1)
+    confirmSplice(fundingTx2)
+    // We keep everything signed since the first splice, and not just since the second splice.
+    aliceEvents.expectMsg(ForgetHtlcInfos(channelId, firstIndex1))
   }
 
   test("recv announcement_signatures", Tag(ChannelStateTestsTags.ChannelsPublic), Tag(ChannelStateTestsTags.DoNotInterceptGossip)) { f =>
@@ -2275,6 +2438,38 @@ class NormalSplicesStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLik
     alice2bob.forward(bob)
     awaitCond(alice.stateData.asInstanceOf[DATA_NORMAL].spliceStatus == SpliceStatus.NoSplice)
     awaitCond(bob.stateData.asInstanceOf[DATA_NORMAL].spliceStatus == SpliceStatus.NoSplice)
+  }
+
+  test("disconnect (tx_complete not received, quiescence timeout after reconnection)") { f =>
+    import f._
+
+    initiateSpliceWithoutSigs(f, spliceIn_opt = Some(SpliceIn(500_000 sat)), spliceOut_opt = Some(SpliceOut(100_000 sat, defaultSpliceOutScriptPubKey)), sendTxComplete = false)
+    bob2alice.expectMsgType[TxComplete]
+    bob2alice.forward(alice)
+    alice2bob.expectMsgType[TxComplete] // Bob doesn't receive Alice's tx_complete
+    alice2bob.expectMsgType[CommitSig] // Bob doesn't receive Alice's commit_sig
+
+    disconnect(f)
+    reconnect(f)
+
+    // We're quiescent after reconnection: Bob is waiting for Alice to ack his tx_abort, and Alice is waiting for Bob's
+    // signatures. If our peer doesn't make progress, we must not stay quiescent forever.
+    bob2alice.expectMsgType[ChannelReady]
+    bob2alice.expectMsgType[TxAbort]
+    alice2bob.expectMsgType[ChannelReady]
+    assert(bob.stateData.asInstanceOf[DATA_NORMAL].spliceStatus == SpliceStatus.SpliceAborted)
+    assert(bob.isTimerActive(Channel.QuiescenceTimeout.toString))
+    assert(alice.stateData.asInstanceOf[DATA_NORMAL].spliceStatus.isInstanceOf[SpliceStatus.SpliceWaitingForSigs])
+    assert(alice.isTimerActive(Channel.QuiescenceTimeout.toString))
+
+    // The timer is cancelled once the splice attempt is aborted.
+    bob2alice.forward(alice)
+    alice2bob.expectMsgType[TxAbort]
+    alice2bob.forward(bob)
+    awaitCond(alice.stateData.asInstanceOf[DATA_NORMAL].spliceStatus == SpliceStatus.NoSplice)
+    awaitCond(bob.stateData.asInstanceOf[DATA_NORMAL].spliceStatus == SpliceStatus.NoSplice)
+    assert(!alice.isTimerActive(Channel.QuiescenceTimeout.toString))
+    assert(!bob.isTimerActive(Channel.QuiescenceTimeout.toString))
   }
 
   test("disconnect (commit_sig not sent)") { f =>

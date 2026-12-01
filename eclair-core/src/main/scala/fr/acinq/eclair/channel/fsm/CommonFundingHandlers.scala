@@ -23,7 +23,7 @@ import fr.acinq.eclair.blockchain.bitcoind.ZmqWatcher._
 import fr.acinq.eclair.channel.Helpers.getRelayFees
 import fr.acinq.eclair.channel.LocalFundingStatus.{ConfirmedFundingTx, DualFundedUnconfirmedFundingTx, SingleFundedUnconfirmedFundingTx}
 import fr.acinq.eclair.channel._
-import fr.acinq.eclair.channel.fsm.Channel.{BroadcastChannelUpdate, PeriodicRefresh, REFRESH_CHANNEL_UPDATE_INTERVAL}
+import fr.acinq.eclair.channel.fsm.Channel.{BroadcastChannelUpdate, EarlyAnnouncementSignaturesTimer, PeriodicRefresh, REFRESH_CHANNEL_UPDATE_INTERVAL}
 import fr.acinq.eclair.crypto.NonceGenerator
 import fr.acinq.eclair.db.RevokedHtlcInfoCleaner
 import fr.acinq.eclair.transactions.Transactions.{SegwitV0CommitmentFormat, SimpleTaprootChannelCommitmentFormat}
@@ -91,7 +91,16 @@ trait CommonFundingHandlers extends CommonHandlers {
         // When a splice transaction confirms, it double-spends all the commitment transactions that only applied to the
         // previous funding transaction. Our peer cannot publish the corresponding revoked commitments anymore, so we can
         // clean-up the htlc data that we were storing for the matching penalty transactions.
-        context.system.eventStream.publish(RevokedHtlcInfoCleaner.ForgetHtlcInfos(d.channelId, beforeCommitIndex = c.firstRemoteCommitIndex))
+        // We conservatively keep the data from the first commitment of the parent funding transaction onwards, because
+        // earlier attempts to negotiate this same transaction may have signed commitments with lower indices than the
+        // first commitment of this splice. The initial funding transaction has no parent, and there is nothing to forget.
+        if (c.fundingTxIndex > 0) {
+          d.commitments.all.filter(_.fundingTxIndex == c.fundingTxIndex - 1).map(_.firstRemoteCommitIndex).minOption match {
+            case Some(parentFirstRemoteCommitIndex) => context.system.eventStream.publish(RevokedHtlcInfoCleaner.ForgetHtlcInfos(d.channelId, beforeCommitIndex = parentFirstRemoteCommitIndex))
+            // This should never happen: the parent commitment can only be pruned once this commitment (or a child) confirms.
+            case None => log.warning("cannot find parent commitment of fundingTxId={} fundingTxIndex={}, htlc data will not be cleaned up", c.fundingTxId, c.fundingTxIndex)
+          }
+        }
         val lastAnnouncedFundingTxId_opt = d match {
           case d: DATA_NORMAL => d.lastAnnouncedFundingTxId_opt
           case _ => None
@@ -171,7 +180,7 @@ trait CommonFundingHandlers extends CommonHandlers {
     log.debug("received remote announcement signatures, delaying")
     // we may receive their announcement sigs before our watcher notifies us that the channel has reached min_conf (especially during testing when blocks are generated in bulk)
     // note: no need to persist their message, in case of disconnection they will resend it
-    context.system.scheduler.scheduleOnce(2 seconds, self, remoteAnnSigs)
+    startSingleTimer(EarlyAnnouncementSignaturesTimer, remoteAnnSigs, 2 seconds)
   }
 
 }
