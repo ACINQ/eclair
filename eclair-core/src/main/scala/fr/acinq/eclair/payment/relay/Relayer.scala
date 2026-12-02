@@ -20,7 +20,7 @@ import akka.Done
 import akka.actor.typed.SupervisorStrategy
 import akka.actor.typed.scaladsl.Behaviors
 import akka.actor.typed.scaladsl.adapter.ClassicActorContextOps
-import akka.actor.{Actor, ActorRef, DiagnosticActorLogging, Props, typed}
+import akka.actor.{Actor, ActorRef, DiagnosticActorLogging, OneForOneStrategy, Props, typed, SupervisorStrategy => ClassicSupervisorStrategy}
 import akka.event.Logging.MDC
 import akka.event.LoggingAdapter
 import fr.acinq.bitcoin.scalacompat.ByteVector32
@@ -57,6 +57,9 @@ class Relayer(nodeParams: NodeParams, router: ActorRef, register: ActorRef, paym
 
   // we pass these to helpers classes so that they have the logging context
   implicit def implicitLog: LoggingAdapter = log
+
+  // The cleaner only receives its Init at startup: restarting it would drop its state and stash every message forever.
+  override val supervisorStrategy: OneForOneStrategy = OneForOneStrategy(loggingEnabled = true) { case _ => ClassicSupervisorStrategy.Resume }
 
   private val postRestartCleaner = context.actorOf(PostRestartHtlcCleaner.props(nodeParams, register, initialized), "post-restart-htlc-cleaner")
   private val channelRelayer = context.spawn(Behaviors.supervise(ChannelRelayer(nodeParams, register, reputationRecorder_opt)).onFailure(SupervisorStrategy.resume), "channel-relayer")

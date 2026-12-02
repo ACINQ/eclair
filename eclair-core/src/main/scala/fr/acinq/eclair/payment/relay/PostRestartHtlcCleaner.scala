@@ -184,6 +184,9 @@ class PostRestartHtlcCleaner(nodeParams: NodeParams, register: ActorRef, initial
         case Upstream.Local(id) =>
           val feesPaid = 0.msat // fees are unknown since we lost the reference to the payment
           nodeParams.db.payments.getOutgoingPayment(id) match {
+            case Some(p) if p.status != OutgoingPaymentStatus.Pending =>
+              // The payment may have been settled before the restart while the fulfill wasn't signed yet: our peer then sends it again.
+              log.info("payment {} is already {}, ignoring downstream fulfill", id, p.status.getClass.getSimpleName)
             case Some(p) =>
               // Note that we lost the onion shared secrets when restarting, so we cannot decrypt the fulfillment payload.
               nodeParams.db.payments.updateOutgoingPayment(PaymentSent(p.parentId, paymentPreimage, p.recipientAmount, p.recipientNodeId, PaymentSent.PaymentPart(id, PaymentEvent.OutgoingPayment(fulfilledHtlc.channelId, downstreamNodeId, fulfilledHtlc.amountMsat, settledAt = TimestampMilli.now()), feesPaid, None, startedAt = p.createdAt) :: Nil, None, None, p.createdAt))
@@ -252,7 +255,11 @@ class PostRestartHtlcCleaner(nodeParams: NodeParams, register: ActorRef, initial
       case Some(relayedOut) =>
         // If this is a local payment, we need to update the DB:
         origin.upstream match {
-          case Upstream.Local(id) => nodeParams.db.payments.updateOutgoingPayment(PaymentFailed(id, failedHtlc.paymentHash, Nil, startedAt = TimestampMilli.now(), settledAt = TimestampMilli.now()))
+          case Upstream.Local(id) => nodeParams.db.payments.getOutgoingPayment(id) match {
+            case Some(p) if p.status == OutgoingPaymentStatus.Pending => nodeParams.db.payments.updateOutgoingPayment(PaymentFailed(id, failedHtlc.paymentHash, Nil, startedAt = TimestampMilli.now(), settledAt = TimestampMilli.now()))
+            // Already settled before the restart, or never stored (e.g. trampoline payments).
+            case _ => log.info("payment {} has no pending database entry, ignoring downstream failure", id)
+          }
           case _ =>
         }
         val relayedOut1 = relayedOut diff Set((failedHtlc.channelId, failedHtlc.id))
