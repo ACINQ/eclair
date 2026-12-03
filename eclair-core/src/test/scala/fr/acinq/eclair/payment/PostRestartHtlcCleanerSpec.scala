@@ -952,6 +952,36 @@ class PostRestartHtlcCleanerSpec extends TestKitBaseClass with FixtureAnyFunSuit
     awaitCond(Seq(cmd1) == nodeParams1.db.pendingCommands.listSettlementCommands(channelId_ab_1))
   }
 
+  test("ignore replayed downstream settlement for a local payment that is already final") { f =>
+    import f._
+
+    val local = setupLocalPayments(nodeParams)
+    val relayed = setupChannelRelayedPayments()
+    // Before the restart, our peer fulfilled the first local payment and failed one part of the second one, but those
+    // updates weren't signed yet: the HTLCs are still in our channel data, but the DB already has their final status.
+    val sent = PaymentSent.PaymentPart(local.childIds.head, PaymentEvent.OutgoingPayment(channelId_bc_1, c, 561 msat, settledAt = 10 unixms), 0 msat, None, startedAt = 0 unixms)
+    nodeParams.db.payments.updateOutgoingPayment(PaymentSent(local.childIds.head, preimage1, 561 msat, c, sent :: Nil, None, None, startedAt = 0 unixms))
+    nodeParams.db.payments.updateOutgoingPayment(PaymentFailed(local.childIds(1), paymentHash2, Nil, startedAt = 0 unixms, settledAt = 10 unixms))
+    val (relayer, postRestart) = createRelayer(nodeParams)
+    relayer ! PostRestartHtlcCleaner.Init((local.channel +: relayed.channels).map(_.withChannelKeys(nodeParams)))
+    register.expectNoMessage(100 millis)
+
+    // After reconnection, our peer replays its updates: they must not crash the cleaner.
+    sender.send(relayer, local.fulfills.head)
+    sender.send(relayer, local.fails(1))
+    assert(nodeParams.db.payments.getOutgoingPayment(local.childIds.head).get.status.isInstanceOf[OutgoingPaymentStatus.Succeeded])
+    assert(nodeParams.db.payments.getOutgoingPayment(local.childIds(1)).get.status.isInstanceOf[OutgoingPaymentStatus.Failed])
+    // The replayed HTLCs are settled: the cleaner doesn't wait for them anymore.
+    sender.send(postRestart, PostRestartHtlcCleaner.GetBrokenHtlcs)
+    val relayedOut = sender.expectMsgType[PostRestartHtlcCleaner.BrokenHtlcs].relayedOut
+    assert(!relayedOut.contains(Origin.Cold(Upstream.Local(local.childIds.head))))
+    assert(!relayedOut.contains(Origin.Cold(Upstream.Local(local.childIds(1)))))
+    assert(relayedOut.contains(Origin.Cold(Upstream.Local(local.childIds(2)))))
+
+    // The cleaner still relays preimages for HTLCs we relayed before the restart.
+    sender.send(relayer, buildForwardFulfill(relayed.downstream, relayed.upstream, preimage1))
+    register.expectMsg(Register.Forward(null, relayed.upstream.originChannelId, CMD_FULFILL_HTLC(relayed.upstream.originHtlcId, preimage1, None, None, commit = true)))
+  }
 }
 
 object PostRestartHtlcCleanerSpec {
