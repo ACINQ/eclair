@@ -512,6 +512,27 @@ class SphinxSpec extends AnyFunSuite {
     }
   }
 
+  test("ignore attribution data for routes that are too long") {
+    // Attribution data supports routes of at most 20 nodes, but routes may be longer (e.g. when using blinded paths).
+    val sharedSecrets = (0 until 21).map(_ => SharedSecret(ByteVector32(randomBytes(32)), randomKey().publicKey)).toList
+    val attribution = randomBytes(Attribution.totalLength)
+    val success = SuccessPacket.decrypt(Some(randomBytes(100)), Some(attribution), sharedSecrets)
+    assert(success.holdTimes.isEmpty)
+    val failure = FailurePacket.decrypt(randomBytes(292), Some(attribution), sharedSecrets)
+    assert(failure.holdTimes.isEmpty)
+    assert(failure.failure.isLeft)
+  }
+
+  test("ignore malformed attribution data") {
+    val sharedSecrets = (0 until 3).map(_ => SharedSecret(ByteVector32(randomBytes(32)), randomKey().publicKey)).toList
+    // Our peers cannot send attribution data with an invalid length, but we never want to throw if that happens.
+    Seq(ByteVector.empty, hex"0102").foreach { attribution =>
+      assert(Attribution.decrypt(attribution, None, sharedSecrets.head, sharedSecrets.length).isEmpty)
+      assert(SuccessPacket.decrypt(None, Some(attribution), sharedSecrets).holdTimes.isEmpty)
+      assert(FailurePacket.decrypt(randomBytes(292), Some(attribution), sharedSecrets).holdTimes.isEmpty)
+    }
+  }
+
   test("failing node tries to hide its identity") {
     for ((payloads, packetPayloadLength) <- Seq((referencePaymentPayloads, 1300), (paymentPayloadsFull, 1300))) {
       // origin build the onion packet

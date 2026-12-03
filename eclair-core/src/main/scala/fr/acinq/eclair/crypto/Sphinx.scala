@@ -535,22 +535,33 @@ object Sphinx extends Logging {
      * @param remainingHops number of remaining downstream nodes.
      */
     def decrypt(attribution: ByteVector, payload_opt: Option[ByteVector], sharedSecret: SharedSecret, remainingHops: Int): Option[PerHopAttribution] = {
-      val decrypted = wrap(attribution.take(totalLength), sharedSecret.secret)
-      val holdTime = (uint32.decode(decrypted.take(holdTimeLength).bits).require.value * 100).milliseconds
-      val holdTimes = decrypted.take(maxNumHops * holdTimeLength)
-      val hmacs = getHmacs(decrypted)
-      val macKey = generateKey("um", sharedSecret.secret)
-      val expectedHmacs = computeHmacs(Hmac256(macKey), payload_opt.getOrElse(ByteVector.empty), holdTimes, hmacs.drop(1), remainingHops)
-      if (expectedHmacs == hmacs.head.drop(maxNumHops - remainingHops)) {
-        // The attribution data from this node is valid: we shift it to access attribution data from the downstream nodes.
-        val downstreamHoldTimes = decrypted.slice(holdTimeLength, maxNumHops * holdTimeLength) ++ zeroes(holdTimeLength)
-        val downstreamHmacs = ByteVector.concat((hmacs.drop(1) :+ Seq()).map(s => zeroes(hmacLength) ++ ByteVector.concat(s)))
-        Some(PerHopAttribution(HoldTime(holdTime, sharedSecret.remoteNodeId), downstreamHoldTimes ++ downstreamHmacs))
-      } else {
-        // The attribution data from this node is invalid or missing. This doesn't necessarily mean that this node was
-        // malicious: they could be inside a blinded path, in which case they don't return any attribution data, which
-        // is fine (we only care about attribution outside the blinded path).
+      if (remainingHops <= 0 || remainingHops > maxNumHops) {
+        // Attribution data only supports routes of at most maxNumHops nodes: routes can be longer than that (for
+        // example when using blinded paths), in which case we cannot extract attribution data for the nodes that are
+        // too far away from the end of the route.
         None
+      } else {
+        // Attribution data comes from untrusted nodes and is only used for best-effort reporting (e.g. hold times): we
+        // never want to throw while processing it, so any unexpected error is treated like invalid attribution data.
+        Try {
+          val decrypted = wrap(attribution.take(totalLength), sharedSecret.secret)
+          val holdTime = (uint32.decode(decrypted.take(holdTimeLength).bits).require.value * 100).milliseconds
+          val holdTimes = decrypted.take(maxNumHops * holdTimeLength)
+          val hmacs = getHmacs(decrypted)
+          val macKey = generateKey("um", sharedSecret.secret)
+          val expectedHmacs = computeHmacs(Hmac256(macKey), payload_opt.getOrElse(ByteVector.empty), holdTimes, hmacs.drop(1), remainingHops)
+          if (expectedHmacs == hmacs.head.drop(maxNumHops - remainingHops)) {
+            // The attribution data from this node is valid: we shift it to access attribution data from the downstream nodes.
+            val downstreamHoldTimes = decrypted.slice(holdTimeLength, maxNumHops * holdTimeLength) ++ zeroes(holdTimeLength)
+            val downstreamHmacs = ByteVector.concat((hmacs.drop(1) :+ Seq()).map(s => zeroes(hmacLength) ++ ByteVector.concat(s)))
+            Some(PerHopAttribution(HoldTime(holdTime, sharedSecret.remoteNodeId), downstreamHoldTimes ++ downstreamHmacs))
+          } else {
+            // The attribution data from this node is invalid or missing. This doesn't necessarily mean that this node was
+            // malicious: they could be inside a blinded path, in which case they don't return any attribution data, which
+            // is fine (we only care about attribution outside the blinded path).
+            None
+          }
+        }.toOption.flatten
       }
     }
   }
