@@ -818,6 +818,21 @@ class Channel(val nodeParams: NodeParams, val channelKeys: ChannelKeys, val wall
           cancelTimer(RevocationTimeout.toString)
           remoteNextCommitNonces = revocation.nextCommitNonces
           log.debug("received a new rev, spec:\n{}", commitments1.latest.specs2String)
+          // We decide what our next state is (and store their revocation) before relaying anything: otherwise, if something
+          // went wrong after relaying HTLC failures, we would not store their revocation and they could publish a revoked
+          // commitment containing HTLCs that we have already failed upstream, without us being able to punish them.
+          val nextState = if (d.remoteShutdown.isDefined && !commitments1.changes.localHasUnsignedOutgoingHtlcs) {
+            // we were waiting for our pending htlcs to be signed before replying with our local shutdown
+            val finalScriptPubKey = getOrGenerateFinalScriptPubKey(d)
+            val localShutdown = createShutdown(d.commitments, finalScriptPubKey)
+            // this should always be defined, we provide a fallback for backward compat with older channels
+            val closeStatus = d.closeStatus_opt.getOrElse(CloseStatus.NonInitiator(None))
+            // note: it means that we had pending htlcs to sign, therefore we go to SHUTDOWN, not to NEGOTIATING
+            require(commitments1.latest.remoteCommit.spec.htlcs.nonEmpty, "we must have just signed new htlcs, otherwise we would have sent our Shutdown earlier")
+            goto(SHUTDOWN) using DATA_SHUTDOWN(commitments1, localShutdown, d.remoteShutdown.get, closeStatus) storing() sending localShutdown
+          } else {
+            stay() using d.copy(commitments = commitments1) storing()
+          }
           actions.foreach {
             case PostRevocationAction.RelayHtlc(add) =>
               log.debug("forwarding incoming htlc {} to relayer", add)
@@ -834,18 +849,7 @@ class Channel(val nodeParams: NodeParams, val channelKeys: ChannelKeys, val wall
           if (commitments1.changes.localHasChanges) {
             self ! CMD_SIGN()
           }
-          if (d.remoteShutdown.isDefined && !commitments1.changes.localHasUnsignedOutgoingHtlcs) {
-            // we were waiting for our pending htlcs to be signed before replying with our local shutdown
-            val finalScriptPubKey = getOrGenerateFinalScriptPubKey(d)
-            val localShutdown = createShutdown(d.commitments, finalScriptPubKey)
-            // this should always be defined, we provide a fallback for backward compat with older channels
-            val closeStatus = d.closeStatus_opt.getOrElse(CloseStatus.NonInitiator(None))
-            // note: it means that we had pending htlcs to sign, therefore we go to SHUTDOWN, not to NEGOTIATING
-            require(commitments1.latest.remoteCommit.spec.htlcs.nonEmpty, "we must have just signed new htlcs, otherwise we would have sent our Shutdown earlier")
-            goto(SHUTDOWN) using DATA_SHUTDOWN(commitments1, localShutdown, d.remoteShutdown.get, closeStatus) storing() sending localShutdown
-          } else {
-            stay() using d.copy(commitments = commitments1) storing()
-          }
+          nextState
         case Left(cause) => handleLocalError(cause, d, Some(revocation))
       }
 
@@ -3038,7 +3042,15 @@ class Channel(val nodeParams: NodeParams, val channelKeys: ChannelKeys, val wall
                 startSingleTimer(QuiescenceTimeout.toString, QuiescenceTimeout(peer), nodeParams.channelConf.quiescenceTimeout)
               }
 
-              goto(NORMAL) using d.copy(commitments = commitments1, spliceStatus = spliceStatus1, localShutdown = shutdown_opt) sending sendQueue
+              // If our peer sent shutdown while we had unsigned outgoing htlcs, we were waiting for those htlcs to be signed
+              // before sending our own shutdown. But we've discarded them on reconnection, and our peer must retransmit
+              // their shutdown: we forget it until then, as if we had never received it. Otherwise we would wait for htlcs
+              // that will never be signed, which breaks our assumptions when receiving their next revocation.
+              val (remoteShutdown1, closeStatus1) = d.localShutdown match {
+                case Some(_) => (d.remoteShutdown, d.closeStatus_opt)
+                case None => (None, None)
+              }
+              goto(NORMAL) using d.copy(commitments = commitments1, spliceStatus = spliceStatus1, localShutdown = shutdown_opt, remoteShutdown = remoteShutdown1, closeStatus_opt = closeStatus1) sending sendQueue
           }
       }
 
