@@ -359,14 +359,19 @@ object OfferTypes {
     val features: Features[Bolt12Feature] = records.get[InvoiceRequestFeatures].map(f => Features(f.features).bolt12Features()).getOrElse(Features.empty)
     val quantity_opt: Option[Long] = records.get[InvoiceRequestQuantity].map(_.quantity)
     val quantity: Long = quantity_opt.getOrElse(1)
-    private val baseInvoiceAmount_opt = offer.amount.map(_ * quantity)
+    // The payer chooses the quantity: we must make sure that the total amount doesn't overflow, otherwise they could
+    // request an invoice for a much lower amount than what they should pay.
+    private val baseInvoiceAmountOverflows: Boolean = offer.amount.exists(a => Try(Math.multiplyExact(a.toLong, quantity)).isFailure)
+    private val baseInvoiceAmount_opt: Option[MilliSatoshi] = if (baseInvoiceAmountOverflows) Some(MilliSatoshi(Long.MaxValue)) else offer.amount.map(_ * quantity)
     val amount: MilliSatoshi = amount_opt.orElse(baseInvoiceAmount_opt).get
     val payerId: PublicKey = records.get[InvoiceRequestPayerId].get.publicKey
     val payerNote: Option[String] = records.get[InvoiceRequestPayerNote].map(_.note)
     private val signature: ByteVector64 = records.get[Signature].get.signature
 
     def isValid: Boolean = {
-      amount_opt.forall(a => baseInvoiceAmount_opt.forall(b => a >= b)) &&
+      !baseInvoiceAmountOverflows &&
+        quantity > 0 &&
+        amount_opt.forall(a => baseInvoiceAmount_opt.forall(b => a >= b)) &&
         offer.chains.contains(chain) &&
         offer.quantityMax.forall(max => quantity_opt.nonEmpty && quantity <= max) &&
         quantity_opt.forall(_ => offer.quantityMax.nonEmpty) &&
