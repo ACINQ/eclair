@@ -187,6 +187,31 @@ class OfferTypesSpec extends AnyFunSuite {
     assert(!tooManyItems.isValid)
   }
 
+  test("check that invoice request matches offer (quantity overflow)") {
+    val offer = Offer(TlvStream(
+      OfferAmount(100_000_000_000L),
+      OfferDescription("offer for an unlimited number of items"),
+      OfferNodeId(randomKey().publicKey),
+      OfferQuantityMax(0),
+    ))
+    assert(offer.quantityMax.contains(Long.MaxValue))
+    val payerKey = randomKey()
+    // The total amount (100_000_000_000 * 2^53) doesn't fit in a Long and wraps to 0.
+    val wrapsToZero = InvoiceRequest(offer, 1 msat, 1L << 53, Features.empty, payerKey, Block.LivenetGenesisBlock.hash)
+    assert(!wrapsToZero.isValid)
+    val withoutAmount = signInvoiceRequest(wrapsToZero.copy(records = TlvStream(wrapsToZero.records.records.filterNot(_.isInstanceOf[InvoiceRequestAmount]))), payerKey)
+    assert(!withoutAmount.isValid)
+    // The total amount (100_000_000_000 * (2^53 + 2^52)) wraps to a negative amount.
+    val wrapsToNegative = InvoiceRequest(offer, 1 msat, (1L << 53) + (1L << 52), Features.empty, payerKey, Block.LivenetGenesisBlock.hash)
+    assert(!wrapsToNegative.isValid)
+    // The quantity must not be zero when the offer allows multiple items.
+    val zeroQuantity = InvoiceRequest(offer, 1 msat, 0, Features.empty, payerKey, Block.LivenetGenesisBlock.hash)
+    assert(!zeroQuantity.isValid)
+    // Valid quantities still work.
+    val validQuantity = InvoiceRequest(offer, 300_000_000_000L msat, 3, Features.empty, payerKey, Block.LivenetGenesisBlock.hash)
+    assert(validQuantity.isValid)
+  }
+
   test("minimal invoice request") {
     val payerKey = PrivateKey(hex"527d410ec920b626ece685e8af9abc976a48dbf2fe698c1b35d90a1c5fa2fbca")
     val tlvsWithoutSignature = Set[InvoiceRequestTlv](
