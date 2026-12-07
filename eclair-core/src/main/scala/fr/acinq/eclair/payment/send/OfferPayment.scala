@@ -33,6 +33,8 @@ import fr.acinq.eclair.wire.protocol.OfferTypes._
 import fr.acinq.eclair.wire.protocol.{OnionMessagePayloadTlv, TlvStream}
 import fr.acinq.eclair.{EncodedNodeId, Features, InvoiceFeature, MilliSatoshi, NodeParams, RealShortChannelId, TimestampSecond, randomKey}
 
+import scala.util.Try
+
 object OfferPayment {
   // @formatter:off
   sealed trait Failure
@@ -40,6 +42,7 @@ object OfferPayment {
   case class UnsupportedChains(chains: Seq[BlockHash]) extends Failure
   case class ExpiredOffer(expiryDate: TimestampSecond) extends Failure
   case class QuantityTooHigh(quantityMax: Long) extends Failure
+  case class InvalidQuantity(quantity: Long) extends Failure
   case class AmountInsufficient(amountNeeded: MilliSatoshi) extends Failure
   case object NoInvoiceResponse extends Failure
   case class InvalidInvoiceResponse(request: InvoiceRequest, response: FinalPayload) extends Failure {
@@ -83,6 +86,11 @@ object OfferPayment {
             Behaviors.stopped
           } else if (offer.quantityMax.getOrElse(1L) < quantity) {
             replyTo ! QuantityTooHigh(offer.quantityMax.getOrElse(1))
+            Behaviors.stopped
+          } else if (quantity < 1 || offer.amount.exists(a => Try(Math.multiplyExact(a.toLong, quantity)).isFailure)) {
+            // The quantity must be positive, and the total amount must not overflow: otherwise the invoice request
+            // would be invalid.
+            replyTo ! InvalidQuantity(quantity)
             Behaviors.stopped
           } else if (offer.amount.exists(_ * quantity > amount)) {
             replyTo ! AmountInsufficient(offer.amount.get * quantity)
