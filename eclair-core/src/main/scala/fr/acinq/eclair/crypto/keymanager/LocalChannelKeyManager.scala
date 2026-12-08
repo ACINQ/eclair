@@ -64,7 +64,7 @@ case class LocalChannelKeyManager(seed: ByteVector, chainHash: BlockHash) extend
       // Deterministic mode: use the funding public key itself to compute the key path for commitment keys.
       val fundingPublicKey = fundingMasterKey.derivePrivateKey(hardened(0)).publicKey
       val keyPath = ChannelKeyManager.keyPathFromPublicKey(fundingPublicKey)
-      derivePrivateKey(master, basePath ++ keyPath.path)
+      master.derivePrivateKey(basePath ++ keyPath.path)
     } else {
       // Legacy mode: we simply reuse the funding key path as our channel key path.
       // Note that this mode must never be used for new channels as it conflicts with splicing keys.

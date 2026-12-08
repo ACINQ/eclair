@@ -235,6 +235,7 @@
 1b60f6a3f20dd0582b0bdb0ec99c1977cc3aa0f7adaf75c7f887c3d060488491  com/softwaremill/sttp/client3/okhttp-backend_2.13/3.8.16/okhttp-backend_2.13-3.8.16.pom
 1b6acdfa150d69662520760001c68e365865d68ef130d1996e52b9483ec86161  org/junit/platform/junit-platform-engine/1.9.0/junit-platform-engine-1.9.0.pom
 1b6e93c9c1d87b893808d9efc07f56638e60909d501558b11838659b937157af  org/apache/maven/plugins/maven-jar-plugin/3.4.2/maven-jar-plugin-3.4.2.pom
+1b9aee82380c7fd7e522e35f64ee43eb245b4ff827479a8af2be3c32c68b425b  fr/acinq/bitcoin/bitcoin-kmp-jvm/0.34.1/bitcoin-kmp-jvm-0.34.1.pom
 1bbb5bf58ecfa5a2ff499f621721387ef9b1df62b0786f5c3799c3d90410feba  fr/acinq/secp256k1/secp256k1-kmp-jni-common/0.24.0/secp256k1-kmp-jni-common-0.24.0.jar
 1bc264824ec876b0ca6f4f5838175c541c638cbc43326a268b9aee7d4778b5ef  org/codehaus/plexus/plexus-containers/1.5.5/plexus-containers-1.5.5.pom
 1bf78c2ade46f209bf93ebe72ed2af5b989ca7a1de0a015fc1b92a62f56b6549  org/apache/velocity/velocity-engine-core/2.4/velocity-engine-core-2.4.jar
@@ -307,6 +308,7 @@
 243c66f842cd2b3ded7c6d2c36b177a65c3f5d94800cef988ba3e29ec8cf60c9  org/apache/maven/doxia/doxia-logging-api/1.11.1/doxia-logging-api-1.11.1.jar
 244564951300444c0c4c4a1a3f870756a110cb9a40405aed4ceccc3e33f5182f  org/apache/maven/maven-settings/3.2.5/maven-settings-3.2.5.pom
 245d8962c9ccaf01dc48ee227cd9078e16f8cd70607cb64837a7ad1eeee8d86f  net/alchim31/maven/scala-maven-plugin/3.4.0/scala-maven-plugin-3.4.0.pom
+24729d3007c3a4deae39ef30ceb33582c7da297e4d9ad7d833575252896fcaa2  fr/acinq/secp256k1/secp256k1-kmp-jni-jvm-darwin/0.26.0/secp256k1-kmp-jni-jvm-darwin-0.26.0.jar
 24955fa369d3267357075da5ffe04499cb83b99b5c393dd17dc7532051a4a11f  org/scalactic/scalactic_2.13/3.2.16/scalactic_2.13-3.2.16.pom
 249c7056a0d41be3911dc41fb165afc158e1c6ec4a03f75a5fbbc1d4171f247d  org/apache/maven/plugins/maven-surefire-plugin/2.12.3/maven-surefire-plugin-2.12.3.pom
 24cf7c4d607e4bda0c2d719122f685569a3892eacca5cdf226e750ae0b5ebb52  org/apache/maven/maven-model-builder/3.8.2/maven-model-builder-3.8.2.pom
@@ -652,6 +654,7 @@
 4e10adf1477b8c711b45b8a15eb960f6b44871f5e1def38f16681348aa166b0c  org/objenesis/objenesis/3.2/objenesis-3.2.pom
 4e21576d0ca654101e048e54fc2dc5375ae9f4a433b5cee0a95110f6fbbcbb39  org/apache/maven/doxia/doxia-module-apt/1.0/doxia-module-apt-1.0.pom
 4e47279da56f047e7370e719614b2a5cb30e5b3d06466082e6575fcc88f2b19f  net/alchim31/maven/scala-maven-plugin/4.9.6/scala-maven-plugin-4.9.6.pom
+4e55149ebde8e6afaead4a5adc46faa92878f7d20f6652ee8c1fb9284381f7b8  fr/acinq/bitcoin-lib_2.13/0.51/bitcoin-lib_2.13-0.51.pom
 4e7f1161d5e955492198699b47a413ae1059e9ba187de2970a75aa655a8cfd21  org/apache/maven/maven-artifact/3.2.5/maven-artifact-3.2.5.pom
 4e85d96ff7bc7dc627985523c3541b9917aaa08e956391380c42db21a2c4e5a0  org/scala-lang/scala-library/2.13.18/scala-library-2.13.18.jar
 4eb5f9557b26116d0dc8aa4044bbcd2ccaf9b0e85bc6f8fa27e3e55093c66c98  net/alchim31/maven/scala-maven-plugin/3.1.0/scala-maven-plugin-3.1.0.pom
@@ -693,6 +696,7 @@
 53ae5ea7fa5c284e8279aa348e7b9de4548b0cae10bfd058fa217c791875e4cf  com/github/jnr/jnr-a64asm/1.0.0/jnr-a64asm-1.0.0.jar
 53c887c082345b07dfe486b08cc805126c62fe863a027ce696db60428f4ab47c  org/apache/maven/plugins/maven-assembly-plugin/3.6.0/maven-assembly-plugin-3.6.0.jar
 53d04a0efc7223baecaa303bd5d298eb0600e6b82b4076f9cecd558b97ba760b  org/apache/commons/commons-compress/1.22/commons-compress-1.22.jar
+53e275f4542b8548d63193b78dc45cc00b1442be0430c729d153fc934805749e  fr/acinq/secp256k1/secp256k1-kmp-jvm/0.26.0/secp256k1-kmp-jvm-0.26.0.jar
 5425501edd9e0bd7b01eca53cc92e06836d24851151304f9c6759e1713541685  org/apache/maven/maven-parent/23/maven-parent-23.pom
 542b7a502ed61950d1b83112b51b1617d3407e3a4df5ab56a98d760e0f8c5950  commons-io/commons-io/2.19.0/commons-io-2.19.0.pom
 548b024f0c3b32959d737db91fb9c8b4be8b03b57702720f22848c25fef8594f  org/codehaus/mojo/mojo-parent/93/mojo-parent-93.pom
@@ -967,6 +971,7 @@
 77144432ffc68bd98a790ab1069619d91032cfc0e4e13c08163aa03da36fd6e2  org/junit/junit-bom/5.8.0-M1/junit-bom-5.8.0-M1.pom
 7723bde83ad9f75bdfbc1669566e234def87727cffc2f430d4f16a619a751605  com/softwaremill/sttp/shared/ws_2.13/1.3.13/ws_2.13-1.3.13.pom
 7728c57471730a6ec9e04654b60f37f57c01a2708e53aa6a0d7005aad29cbb10  org/codehaus/plexus/plexus/23/plexus-23.pom
+774a8bc7d0a6b17ede55ee80065eb55f0180b9c00ebed18c11fafb3b463f2f11  fr/acinq/secp256k1/secp256k1-kmp-jni-jvm/0.26.0/secp256k1-kmp-jni-jvm-0.26.0.pom
 77614f6fcc6638eef7b9ed57294ba349f35802497fbed87fb3cfdfd5cb07f7bd  org/apache/maven/surefire/surefire-booter/3.6.0/surefire-booter-3.6.0.pom
 778aeace8196a649f00c909b5591fa1f61972c01a4b73a84e8dfc000325028eb  org/scalatest/scalatest-core_2.13/3.2.16/scalatest-core_2.13-3.2.16.pom
 77b92acbc87cdcff92bd6c21254df32106ed32e0a494b11e0bdb73431f4f0ee3  org/scoverage/scoverage-maven-plugin/1.1.1/scoverage-maven-plugin-1.1.1.pom
@@ -1083,6 +1088,7 @@
 83e9737ca2e7e33b162c590816b85d7752efdb756b9d76a331baec796a63383b  org/scala-sbt/zinc-persist-core-assembly/1.12.0/zinc-persist-core-assembly-1.12.0.jar
 83ee748b12d06afb0ad4050a591132b3e8025fbb1990f1ed002e8b73293e69b4  org/codehaus/plexus/plexus-utils/3.0.24/plexus-utils-3.0.24.jar
 8478e79aa22ea6af79796443f8ed30fffa5dc647eb3d2d1860bac2e23f34d297  org/jline/jline-terminal/3.27.1/jline-terminal-3.27.1.pom
+849518096acb536913cc76afef8d4603424f4a5e677b9aaf77b34ec5002176c4  fr/acinq/secp256k1/secp256k1-kmp-jni-jvm-linux/0.26.0/secp256k1-kmp-jni-jvm-linux-0.26.0.jar
 84b98521684ab22f9528470fa6d8ab68a230e1b211623c989ba7016c306eb773  org/eclipse/aether/aether-api/1.0.0.v20140518/aether-api-1.0.0.v20140518.jar
 8526329bb34b9dd24ff93bd7175c7a572f98351dcbe504c5d686838de871079e  org/apache/maven/maven-model/3.8.2/maven-model-3.8.2.jar
 8588b8871817e28e74f647e41511d00bdf3f93304463f746b25659f283daf229  org/codehaus/woodstox/stax2-api/4.3.0/stax2-api-4.3.0.pom
@@ -1136,6 +1142,7 @@
 8bdeac017bcd3d9473c9772fac62111c4df830188571def1d001a1b743a62b2f  com/code-intelligence/jazzer/0.30.0/jazzer-0.30.0.jar
 8bf726150d1d6a43ba0aa92060e552933caf2873aa193952d9d496470fa9fbd8  org/apache/commons/commons-parent/88/commons-parent-88.pom
 8c0e6aa7f35593016f2c5e78b604b57f023cdaca3561fe2fe36f2b5dbbae1d16  org/eclipse/sisu/org.eclipse.sisu.inject/0.3.4/org.eclipse.sisu.inject-0.3.4.jar
+8c19b710647a68829e7310b7819b39e82de77bb7dfd7cd7bd03166e83476cfd3  fr/acinq/secp256k1/secp256k1-kmp-jvm/0.26.0/secp256k1-kmp-jvm-0.26.0.pom
 8c19e7148bee907597129b2fd706839c45db849c72a25285ec1674f0ffdabf8e  org/zeromq/jeromq/0.5.2/jeromq-0.5.2.jar
 8c3c821007c13411558739b9f3d5382eb81551db3895cffb89561e56c0f4dc16  org/jetbrains/kotlin/kotlin-stdlib/2.2.0/kotlin-stdlib-2.2.0.pom
 8c61a4eea9bd5b3bc9d96843ede772c0537bede17ed9b4a68e1e8ca4e839d0c8  org/apache/maven/plugins/maven-surefire-plugin/3.0.0-M5/maven-surefire-plugin-3.0.0-M5.pom
@@ -1176,6 +1183,7 @@
 90bed67ed2fa9ee9d6083ca85d99c0c3d2774a1013b1ca103ee2ab5b5cf0f843  io/netty/netty-codec-redis/4.1.94.Final/netty-codec-redis-4.1.94.Final.pom
 90e0890168bcf53e8039d9c376c37c2a91caa7c34a071f61cab86f3fa65ef378  io/kamon/kamon-akka_2.13/2.7.4/kamon-akka_2.13-2.7.4.pom
 91243776ad68b4d8e39eafb9ec115e1b8fa9aecd147b12ef15bb691639498328  io/netty/netty-codec/4.1.94.Final/netty-codec-4.1.94.Final.jar
+9133b9b795096c49c4d7e4eb8c39df420bdd7770eca07ad0411bf33f2d854c20  fr/acinq/secp256k1/secp256k1-kmp-jni-jvm-mingw/0.26.0/secp256k1-kmp-jni-jvm-mingw-0.26.0.jar
 9148c1f581b7a29184f3395cdafa684f08b321627d0808393659fa57059d7362  org/scala-sbt/zinc_2.13/1.8.0/zinc_2.13-1.8.0.jar
 9151f9a5b33ec36ee8778842fc56144fb0242d39cbcc42061b053b8909969bdf  org/sonatype/spice/spice-parent/17/spice-parent-17.pom
 91526ee66327c7f50fbb25bd41bfcb916e284414b868e31d50a23004bd7deea7  org/codehaus/plexus/plexus/17/plexus-17.pom
@@ -1354,6 +1362,7 @@ a6e03919abd04393e7bfde0107bc6a7d071306a81e4732023fbea1744e9f1af2  org/apache/mav
 a6f50cb3f413875c039652269d2a89f8878d0d9fc8cc662fc13591ca20d84758  org/apache/velocity/tools/velocity-tools-generic/3.1/velocity-tools-generic-3.1.pom
 a709ce17111e4149d9b79a5295644e0cd5a8355aec4b2ef4c0436aba7b25d08a  org/iq80/snappy/snappy/0.4/snappy-0.4.pom
 a70e1f662fa81b72eb468d28eec72fd7f2b7b49c4b54d1cf1c14ccd197d4eafd  org/apache/maven/maven-repository-metadata/3.8.6/maven-repository-metadata-3.8.6.jar
+a718e00a53335a331f9eecd10e4b12d4ca98746a127ed887714d8e43cb7ad223  fr/acinq/secp256k1/secp256k1-kmp-jni-jvm-mingw/0.26.0/secp256k1-kmp-jni-jvm-mingw-0.26.0.pom
 a75a5241f1a54af90ecfc0eb98a2d653f1b4a3c9e95530a119379863d7c41a92  com/typesafe/akka/akka-http-testkit_2.13/10.2.7/akka-http-testkit_2.13-10.2.7.jar
 a75afa84ca35a50225991b39e6b6278186e612f7a2a0c0e981de523aaac516a4  io/netty/netty-transport/4.1.94.Final/netty-transport-4.1.94.Final.jar
 a775e6bbf89895978ea3b702aa759fd42c0f128e63d0a589fd5cf5d8afbf5451  org/slf4j/slf4j-api/2.0.0-alpha1/slf4j-api-2.0.0-alpha1.pom
@@ -1398,6 +1407,7 @@ aa4ea451bb6fa92e9cc96654eef53e334ff4d36a946633e01765fed41e845e03  org/codehaus/p
 aa66faa11c11b900d099bfef0ee9fe8485d7e7fc74e87193e1f74572ed9587c5  org/apache/maven/shared/maven-shared-components/42/maven-shared-components-42.pom
 aa7fc1270606120a4b78a7023a7fda77c25058c612ed46462f643a19b05b4a79  org/json4s/json4s-jackson_2.13/4.0.6/json4s-jackson_2.13-4.0.6.pom
 aaec735f7444a9fc055e206598de3d829c24e9c7a8eea6efdeeb1962087fe811  org/junit/platform/junit-platform-engine/1.9.0/junit-platform-engine-1.9.0.jar
+aaf5397f7003512d2162a2b464054c1f1af4124048187ef42622c7158691c01a  fr/acinq/secp256k1/secp256k1-kmp-jni-jvm-darwin/0.26.0/secp256k1-kmp-jni-jvm-darwin-0.26.0.pom
 aaf9e1b9c96399e67eb9961edb314e2027398f5ae9100f7a44bc1e9659bc8379  org/apache/maven/surefire/surefire/2.22.2/surefire-2.22.2.pom
 aafc05060d8291b3d5c9daaac29c4054dbad96f154b641fa622a8b45d8910d59  net/alchim31/maven/scala-maven-plugin/4.5.0/scala-maven-plugin-4.5.0.pom
 ab2a8715570438a2e4164d85ad3e8d489eabc38ea5093c2eb8ab7f58403535b5  org/codehaus/plexus/plexus-interpolation/1.28/plexus-interpolation-1.28.jar
@@ -1459,6 +1469,7 @@ b25b72ba96eb30934868d86d307298d24d3ac154d362e7a4eeb37ba51ba86853  org/scala-lang
 b285132090c6b96dc17d820656b42e3ca79fe8d84e0cda513221adb46580e785  fr/acinq/bitcoin/bitcoin-kmp-jvm/0.28.1/bitcoin-kmp-jvm-0.28.1.jar
 b2b0fc69e22a650c3892f1c366d77076f29575c6738df4c7a70a44844484cdf9  org/apache/apache/27/apache-27.pom
 b2b3c7774cdc61887da814b42338c9421babbab9b1e87c3e6493885ffda53231  org/apache/maven/resolver/maven-resolver-util/1.9.27/maven-resolver-util-1.9.27.pom
+b2c7785eb1da25e8ed48f29c67fbcb5dbcab6cf12222bed1ef830d5c6b367cf5  fr/acinq/secp256k1/secp256k1-kmp-jni-jvm-linux/0.26.0/secp256k1-kmp-jni-jvm-linux-0.26.0.pom
 b2d4341c921981cb35d5570f4fc9732a08a34b1528dee84c0507c7f2719a334f  org/apache/commons/commons-text/1.12.0/commons-text-1.12.0.pom
 b310712c41e5940a1ecd11bf0d6b442e4a04caa6c6139236d4a5af57f51fc0e0  org/codehaus/plexus/plexus-classworlds/2.12.0/plexus-classworlds-2.12.0.pom
 b32462a866cd08a20c93787c68d522b2ca168dcfd3f3020029693a5602b68850  org/apache/maven/wrapper/maven-wrapper-parent/3.3.3/maven-wrapper-parent-3.3.3.pom
@@ -1601,6 +1612,7 @@ c5a14770370e73a69367b131da1533890200b1e2aa70643b73f9ff31ef2e69ec  org/scala-lang
 c60ae538ba66adbc06aae205fbe2306211d3d213ab6df3239ec03cdde2458ad6  org/codehaus/plexus/plexus-classworlds/2.7.0/plexus-classworlds-2.7.0.jar
 c676575845fc8ad6dcfeca0827f405066a140f5fa5434715598179c8ba1c0817  com/google/guava/guava/16.0.1/guava-16.0.1.pom
 c6bd81e2588e0f0f87392d4db590e1d81c126a25ee9253252ef89c506cde1e34  org/apache/maven/shared/maven-shared-components/41/maven-shared-components-41.pom
+c6deada2fac53b8ea6523dbda77597b128006674616f140f04df23264c6d1aa3  fr/acinq/secp256k1/secp256k1-kmp-jni-jvm/0.26.0/secp256k1-kmp-jni-jvm-0.26.0.jar
 c70e0ba22e3ea026bc46a47028a07375cb9124d1748d84af9d4fa33d85820379  org/apache/maven/surefire/surefire/3.2.5/surefire-3.2.5.pom
 c71f3a79d600a5f60b8cdd3703f0c2940c3a4f0c5e121854f26b9809fbbbbee5  com/typesafe/ssl-config-core_2.13/0.4.3/ssl-config-core_2.13-0.4.3.pom
 c72124a9c9a79910c1858766b72c350e1a39244cbfb4b076348fbfe078281965  org/junit/junit-bom/5.11.1/junit-bom-5.11.1.pom
@@ -1723,6 +1735,7 @@ d6a0871adbc47ce4b08ab7c23c6e32047bd197641f5f3fd35d165faed79a89e8  io/netty/netty
 d6cbc951c2b560d01d8bee345a394990d50629769b9cd7556f1a2b66a0e5d9ca  org/codehaus/plexus/plexus-interactivity/1.6.0/plexus-interactivity-1.6.0.pom
 d72b593cd3dcd4bb256b5d30ddaec2042d83be55da964edc2d3b688f72e6d2f5  org/apache/maven/plugins/maven-source-plugin/2.4/maven-source-plugin-2.4.pom
 d7463906ab3081ff42cf3531eb793b240fb0ca3f1c26fd58fc84fb23032a72b7  org/apache/commons/commons-lang3/3.19.0/commons-lang3-3.19.0.pom
+d76340e39624aa4ae3978fcb2bc4df1ba63828e1490a9e2bbbb53699d3a13df4  fr/acinq/bitcoin/bitcoin-kmp-jvm/0.34.1/bitcoin-kmp-jvm-0.34.1.jar
 d78bd8524c5f8380a190a6525686629a95dfe512df21111383a6d8c0923a4415  org/apache/apache/33/apache-33.pom
 d7a08a99b2502f0bb68cd4e1f984f0bf69324aaa208bd0f73366c03fc3548a42  org/junit/junit-bom/5.13.4/junit-bom-5.13.4.pom
 d7d713c993363764ba1667296b835ee914e19b2e70921eafe96b37f0d5b4088f  javax/enterprise/cdi-api/1.2/cdi-api-1.2.pom
@@ -1741,6 +1754,7 @@ d9ea8f560c90f9732d4713df9ee5b2b67a268cf10b129e54a4e89c543f2bbe64  fr/acinq/secp2
 d9f8c42e13520c72df3ea91c5f00b16be752078df785d7584e516c58195e6f89  fr/acinq/bitcoin-lib_2.13/0.50/bitcoin-lib_2.13-0.50.jar
 da3f53be1d45ef3af667fdfa26f54c3ebc0e196b8c4dfb646491dbe3e31cb20b  org/glassfish/json/1.1.4/json-1.1.4.pom
 da73e32b58132e64daf12269fd9d011c0b303f234840f179908725a632b6b57c  org/sonatype/plexus/plexus-sec-dispatcher/1.4/plexus-sec-dispatcher-1.4.jar
+daaf62069a35e36d08ff0d0d0562013fe1e8414318dbee2a68063bbfa89f712a  fr/acinq/bitcoin-lib_2.13/0.51/bitcoin-lib_2.13-0.51.jar
 dac807f65b07698ff39b1b07bfef3d87ae3fd46d91bbf8a2bc02b2a831616f68  org/apache/commons/commons-lang3/3.8.1/commons-lang3-3.8.1.jar
 dada2833d2f72fe87a60f5cd115762a8d7e8979d19dd35559893ff3ad1d9253c  org/scodec/scodec-core_2.13/1.11.10/scodec-core_2.13-1.11.10.pom
 daddea1ea0be0f56978ab3006b8ac92834afeefbd9b7e4e6316fca57df0fa636  commons-logging/commons-logging/1.2/commons-logging-1.2.jar

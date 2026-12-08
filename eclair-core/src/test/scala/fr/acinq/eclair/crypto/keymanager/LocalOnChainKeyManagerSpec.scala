@@ -39,9 +39,9 @@ class LocalOnChainKeyManagerSpec extends AnyFunSuite {
 
     // create a watch-only BIP84 wallet from our key manager xpub
     val (_, accountPub) = DeterministicWallet.ExtendedPublicKey.decode(onChainKeyManager.masterPubKey(0, AddressType.P2wpkh))
-    val mainPub = DeterministicWallet.derivePublicKey(accountPub, 0)
+    val mainPub = accountPub.derivePublicKey(0)
 
-    def getPublicKey(index: Long) = DeterministicWallet.derivePublicKey(mainPub, index).publicKey
+    def getPublicKey(index: Long) = mainPub.derivePublicKey(index).publicKey
 
     val utxos = Seq(
       Transaction(version = 2, txIn = Nil, txOut = TxOut(Satoshi(1_000_000), Script.pay2wpkh(getPublicKey(0))) :: Nil, lockTime = 0),
@@ -72,7 +72,7 @@ class LocalOnChainKeyManagerSpec extends AnyFunSuite {
       // sign all inputs and outputs
       val Success(psbt1) = onChainKeyManager.sign(psbt, Seq(0, 1, 2), Seq(0))
       val signedTx = psbt1.extract().getRight
-      Transaction.correctlySpends(signedTx, utxos, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+      signedTx.correctlySpends(utxos, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     }
     {
       // sign the first 2 inputs only
@@ -124,11 +124,11 @@ class LocalOnChainKeyManagerSpec extends AnyFunSuite {
     val seed = randomBytes32()
     val onChainKeyManager = new LocalOnChainKeyManager("eclair", seed, TimestampSecond.now(), Block.Testnet3GenesisBlock.hash)
     val (_, accountPub) = DeterministicWallet.ExtendedPublicKey.decode(onChainKeyManager.masterPubKey(0, AddressType.P2wpkh))
-    val mainPub = DeterministicWallet.derivePublicKey(accountPub, 0)
-    val mainKey = DeterministicWallet.derivePublicKey(mainPub, 0).publicKey
+    val mainPub = accountPub.derivePublicKey(0)
+    val mainKey = mainPub.derivePublicKey(0).publicKey
     // Bitcoin Core knows our account xpub: it can derive keys in branches that our watch-only wallet doesn't track.
-    val deeperKey = DeterministicWallet.derivePublicKey(DeterministicWallet.derivePublicKey(mainPub, 0), 0).publicKey
-    val otherBranchKey = DeterministicWallet.derivePublicKey(DeterministicWallet.derivePublicKey(accountPub, 2), 0).publicKey
+    val deeperKey = mainPub.derivePublicKey(0).derivePublicKey(0).publicKey
+    val otherBranchKey = accountPub.derivePublicKey(2).derivePublicKey(0).publicKey
     val invalidPaths = Seq(
       (deeperKey, "m/84'/1'/0'/0/0/0"),
       (otherBranchKey, "m/84'/1'/0'/2/0"),
@@ -163,9 +163,9 @@ class LocalOnChainKeyManagerSpec extends AnyFunSuite {
 
     // create a watch-only BIP84 wallet from our key manager xpub
     val (_, accountPub) = DeterministicWallet.ExtendedPublicKey.decode(onChainKeyManager.masterPubKey(0, AddressType.P2tr))
-    val mainPub = DeterministicWallet.derivePublicKey(accountPub, 0)
+    val mainPub = accountPub.derivePublicKey(0)
 
-    def getPublicKey(index: Long) = DeterministicWallet.derivePublicKey(mainPub, index).publicKey.xOnly
+    def getPublicKey(index: Long) = mainPub.derivePublicKey(index).publicKey.xOnly
 
     val utxos = Seq(
       Transaction(version = 2, txIn = Nil, txOut = TxOut(Satoshi(1_000_000), Script.pay2tr(getPublicKey(0), KeyPathTweak)) :: Nil, lockTime = 0),
@@ -193,7 +193,7 @@ class LocalOnChainKeyManagerSpec extends AnyFunSuite {
       // sign all inputs and outputs
       val Success(psbt1) = onChainKeyManager.sign(psbt, Seq(0, 1, 2), Seq(0))
       val signedTx = psbt1.extract().getRight
-      Transaction.correctlySpends(signedTx, utxos, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+      signedTx.correctlySpends(utxos, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     }
     {
       // sign the first 2 inputs only
