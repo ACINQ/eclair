@@ -477,6 +477,21 @@ class NegotiatingStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike 
     bob2alice.expectNoMessage(100 millis)
   }
 
+  test("recv ClosingSigned (fee greater than channel capacity, fundee)") { f =>
+    import f._
+    bobClose(f)
+    alice2bob.expectMsgType[ClosingSigned]
+    assert(bob.stateData.asInstanceOf[DATA_NEGOTIATING].commitments.latest.localCommit.spec.toLocal > 0.msat)
+    // Alice proposes a huge fee without a fee range: Bob must not compute (and store) an overflowing counter-proposal.
+    val (aliceClosing, _) = makeLegacyClosingSigned(f, Satoshi(Long.MaxValue))
+    alice2bob.send(bob, aliceClosing)
+    bob2alice.expectMsgType[Warning]
+    bob2alice.expectNoMessage(100 millis)
+    assert(bob.stateName == NEGOTIATING)
+    assert(bob.stateData.asInstanceOf[DATA_NEGOTIATING].closingTxProposed.last.isEmpty)
+    assert(bob.stateData.asInstanceOf[DATA_NEGOTIATING].bestUnpublishedClosingTx_opt.isEmpty)
+  }
+
   test("recv ClosingSigned (fee higher than commit tx fee)") { f =>
     import f._
     val commitment = alice.stateData.asInstanceOf[DATA_NORMAL].commitments.latest
