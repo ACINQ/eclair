@@ -69,8 +69,8 @@ object ZmqWatcher {
   private case class AnalyzeLastBlock(remaining: Int) extends Command
   private case class AnalyzeBlockId(blockId: BlockId, remaining: Int) extends Command
   private case class AnalyzeBlock(block: Block, remaining: Int) extends Command
-  private case class SetWatchHint(w: GenericWatch, hint: WatchHint) extends Command
-  private case class ClearWatchHint(w: GenericWatch) extends Command
+  private case class SetNextCheck(w: GenericWatch, nextCheck: NextCheck) extends Command
+  private case class ClearNextCheck(w: GenericWatch) extends Command
 
   final case class ValidateRequest(replyTo: ActorRef[ValidateResult], ann: ChannelAnnouncement) extends Command
   final case class ValidateResult(c: ChannelAnnouncement, fundingTx: Either[Throwable, (Transaction, UtxoStatus)])
@@ -155,17 +155,23 @@ object ZmqWatcher {
   /** Stop watching confirmations for a given transaction: must be used to stop watching obsolete RBF attempts. */
   case class UnwatchTxConfirmed(txId: TxId) extends Command
 
-  sealed trait WatchHint
+  /**
+   * When to check a watch again at new blocks, if not by default: [[WatchConfirmed]] are checked at every block and
+   * [[WatchSpent]] are never checked again (spends are detected by watching the mempool and new blocks).
+   */
+  sealed trait NextCheck
   /**
    * In some cases we don't need to check watches every time a block is found and only need to check again after we
    * reach a specific block height. This is for example the case for transactions with a CSV delay.
    */
-  private case class CheckAfterBlock(blockHeight: BlockHeight) extends WatchHint
+  private case class CheckAfterBlock(blockHeight: BlockHeight) extends NextCheck
   /**
    * When checking whether a watched output was spent was inconclusive (e.g. we detected that it was spent, but
    * couldn't find the spending transaction), we must check again at every new block until we reach a conclusion.
+   * This happens when the txospenderindex is lagging behind the tip: the spending tx may be in a block that was
+   * already analyzed before the watch was set, so we wouldn't detect it otherwise.
    */
-  private case object RetryCheckSpent extends WatchHint
+  private case object CheckAtEveryBlock extends NextCheck
   // @formatter:on
 
   def apply(nodeParams: NodeParams, blockCount: AtomicLong, client: BitcoinCoreClient): Behavior[Command] =
@@ -177,7 +183,7 @@ object ZmqWatcher {
         timers.startSingleTimer(TickNewBlock, 1 second)
         // we start a timer in case we don't receive ZMQ block events
         timers.startSingleTimer(TickBlockTimeout, blockTimeout)
-        new ZmqWatcher(nodeParams, blockCount, client, context, timers).watching(Map.empty[GenericWatch, Option[WatchHint]], Map.empty[OutPoint, Set[GenericWatch]], Nil)
+        new ZmqWatcher(nodeParams, blockCount, client, context, timers).watching(Map.empty[GenericWatch, Option[NextCheck]], Map.empty[OutPoint, Set[GenericWatch]], Nil)
       }
     }
 
@@ -222,7 +228,7 @@ private class ZmqWatcher(nodeParams: NodeParams, blockHeight: AtomicLong, client
 
   private val watchdog = context.spawn(Behaviors.supervise(BlockchainWatchdog(nodeParams, 150 seconds)).onFailure(SupervisorStrategy.resume), "blockchain-watchdog")
 
-  private def watching(watches: Map[GenericWatch, Option[WatchHint]], watchedUtxos: Map[OutPoint, Set[GenericWatch]], analyzedBlocks: Seq[BlockId]): Behavior[Command] = {
+  private def watching(watches: Map[GenericWatch, Option[NextCheck]], watchedUtxos: Map[OutPoint, Set[GenericWatch]], analyzedBlocks: Seq[BlockId]): Behavior[Command] = {
     Behaviors.receiveMessage {
       case ProcessNewTransaction(tx) =>
         log.debug("analyzing txid={} tx={}", tx.txid, tx)
@@ -333,28 +339,28 @@ private class ZmqWatcher(nodeParams: NodeParams, blockHeight: AtomicLong, client
         KamonExt.timeFuture(Metrics.NewBlockCheckConfirmedDuration.withoutTags()) {
           Future.sequence(watches.collect {
             case (w: WatchPublished, _) => checkPublished(w)
-            case (w: WatchConfirmed[_], hint) =>
-              hint match {
+            case (w: WatchConfirmed[_], nextCheck) =>
+              nextCheck match {
                 case Some(CheckAfterBlock(delayUntilBlock)) if currentHeight < delayUntilBlock => Future.successful(())
                 case _ => checkConfirmed(w, currentHeight)
               }
             // We only re-check watches for which a previous check was inconclusive: spends are otherwise detected by
             // watching the mempool and new blocks, which doesn't require any RPC call. Only watches on our own
             // channels can be in that state, there are much fewer of them than watches on external channels.
-            case (w: WatchSpent[_], Some(RetryCheckSpent)) => checkSpent(w, retryPending = true)
+            case (w: WatchSpent[_], Some(CheckAtEveryBlock)) => checkSpent(w, retryPending = true)
           })
         }
         timers.startSingleTimer(AnalyzeLastBlock(nodeParams.channelConf.scanPreviousBlocksDepth), Random.nextLong(nodeParams.channelConf.maxBlockProcessingDelay.toMillis + 1).milliseconds)
         Behaviors.same
 
-      case SetWatchHint(w, hint) =>
+      case SetNextCheck(w, nextCheck) =>
         val watches1 = watches.get(w) match {
-          case Some(_) => watches + (w -> Some(hint))
+          case Some(_) => watches + (w -> Some(nextCheck))
           case None => watches
         }
         watching(watches1, watchedUtxos, analyzedBlocks)
 
-      case ClearWatchHint(w) =>
+      case ClearNextCheck(w) =>
         val watches1 = watches.get(w) match {
           case Some(_) => watches + (w -> None)
           case None => watches
@@ -478,11 +484,11 @@ private class ZmqWatcher(nodeParams: NodeParams, blockHeight: AtomicLong, client
    */
   private def checkOurChannelSpent(w: WatchSpent[_ <: WatchSpentTriggered], retryPending: Boolean): Future[Unit] = {
     // We reached a conclusion: there is no need to check again at every new block.
-    def conclusive(): Unit = if (retryPending) context.self ! ClearWatchHint(w)
+    def conclusive(): Unit = if (retryPending) context.self ! ClearNextCheck(w)
 
     // We couldn't tell whether the output was spent, or couldn't find the spending tx: we must check again at the
     // next block, otherwise we would never detect that spend.
-    def inconclusive(): Unit = context.self ! SetWatchHint(w, RetryCheckSpent)
+    def inconclusive(): Unit = context.self ! SetNextCheck(w, CheckAtEveryBlock)
 
     // gettxout: cheap and index-free, settles the common case (output unspent). We don't use getrawtransaction to check
     // the parent tx: the txindex may lag behind the tip and make a confirmed parent look unpublished.
@@ -544,13 +550,13 @@ private class ZmqWatcher(nodeParams: NodeParams, blockHeight: AtomicLong, client
       case Some(confirmations) =>
         // Once the transaction is confirmed, we don't need to check again at every new block, we only need to check
         // again once we should have reached the minimum depth to verify that there hasn't been a reorg.
-        context.self ! SetWatchHint(w, CheckAfterBlock(currentHeight + w.minDepth - confirmations))
+        context.self ! SetNextCheck(w, CheckAfterBlock(currentHeight + w.minDepth - confirmations))
         Future.successful(())
       case None =>
         // The transaction is unconfirmed: we don't need to check again at every new block: we can check only once
         // every minDepth blocks, which is more efficient. If the transaction is included at the current height in
         // a reorg, we will trigger the watch one block later than expected, but this is fine.
-        context.self ! SetWatchHint(w, CheckAfterBlock(currentHeight + w.minDepth))
+        context.self ! SetNextCheck(w, CheckAfterBlock(currentHeight + w.minDepth))
         Future.successful(())
     }
   }
