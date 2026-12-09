@@ -466,7 +466,7 @@ private class ZmqWatcher(nodeParams: NodeParams, blockHeight: AtomicLong, client
    * miss that spend, we will only keep a stale channel in our routing graph until we restart.
    */
   private def checkExternalChannelSpent(w: WatchExternalChannelSpent): Future[Unit] = {
-    client.isTransactionOutputSpent(w.outPoint).map {
+    client.isTransactionOutputSpentByConfirmedTx(w.outPoint).map {
       // The output has been spent, so we trigger the watch without including the spending transaction.
       case true => context.self ! TriggerEvent(w.replyTo, w, WatchExternalChannelSpentTriggered(w.shortChannelId, None))
       case false => ()

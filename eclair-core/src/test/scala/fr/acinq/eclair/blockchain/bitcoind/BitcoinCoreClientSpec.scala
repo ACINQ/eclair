@@ -1838,6 +1838,34 @@ class BitcoinCoreClientSpec extends TestKitBaseClass with BitcoindService with A
     sender.expectMsg(Some(tx1, Some(tip)))
   }
 
+  test("check whether an output is spent by a confirmed transaction using txospenderindex") {
+    val sender = TestProbe()
+    val bitcoinClient = makeBitcoinCoreClient()
+
+    // An output whose parent tx doesn't exist isn't spent.
+    bitcoinClient.isTransactionOutputSpentByConfirmedTx(OutPoint(randomTxId(), 0)).pipeTo(sender.ref)
+    sender.expectMsg(false)
+
+    val address = getNewAddress(sender)
+    val tx = sendToAddress(address, 5 btc)
+    // tx's output is unspent, and tx's input is only spent by an unconfirmed transaction.
+    bitcoinClient.isTransactionOutputSpentByConfirmedTx(OutPoint(tx.txid, 0)).pipeTo(sender.ref)
+    sender.expectMsg(false)
+    bitcoinClient.isTransactionOutputSpentByConfirmedTx(tx.txIn.head.outPoint).pipeTo(sender.ref)
+    sender.expectMsg(false)
+    bitcoinClient.isTransactionOutputSpent(tx.txIn.head.outPoint).pipeTo(sender.ref)
+    sender.expectMsg(false)
+
+    // Once tx confirms, its input is spent by a confirmed transaction.
+    generateBlocks(1)
+    bitcoinClient.isTransactionOutputSpentByConfirmedTx(tx.txIn.head.outPoint).pipeTo(sender.ref)
+    sender.expectMsg(true)
+    bitcoinClient.isTransactionOutputSpent(tx.txIn.head.outPoint).pipeTo(sender.ref)
+    sender.expectMsg(true)
+    bitcoinClient.isTransactionOutputSpentByConfirmedTx(OutPoint(tx.txid, 0)).pipeTo(sender.ref)
+    sender.expectMsg(false)
+  }
+
   test("get pubkey for p2wpkh receive address") {
     val sender = TestProbe()
     val bitcoinClient = makeBitcoinCoreClient()

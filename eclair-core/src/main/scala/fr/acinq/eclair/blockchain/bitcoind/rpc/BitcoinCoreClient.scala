@@ -180,6 +180,21 @@ class BitcoinCoreClient(val rpcClient: BitcoinJsonRPCClient, val lockUtxos: Bool
     } yield doubleSpent
 
   /**
+   * Return true if this output has been spent by a confirmed transaction. This is equivalent to [[isTransactionOutputSpent]]
+   * but only needs a single RPC call, and doesn't depend on the txindex. Requires `txospenderindex` on the bitcoin core
+   * node we're connecting to: like [[findSpendingTx]], we disable the mempool-only fallback, so this fails instead of
+   * returning false if the index is unavailable.
+   * Note that a reorg may invalidate the result of this function and make a spent output spendable again.
+   */
+  def isTransactionOutputSpentByConfirmedTx(outPoint: OutPoint)(implicit ec: ExecutionContext): Future[Boolean] = {
+    val options = JObject(List("mempool_only" -> JBool(false)))
+    rpcClient.invoke("gettxspendingprevout", Seq(OutpointArg(outPoint.txid, outPoint.index)), options).collect {
+      // Spending txs that are confirmed come with the hash of the block they were included in, unlike mempool txs.
+      case JArray(results) => results.exists(result => (result \ "blockhash").extractOpt[String].isDefined)
+    }
+  }
+
+  /**
    * Find the transaction spending a given output. Requires `txospenderindex` on the bitcoin core node we're connecting to.
    *
    * Bitcoin Core looks in the mempool first, then waits for the txospenderindex to catch up with the tip before looking
