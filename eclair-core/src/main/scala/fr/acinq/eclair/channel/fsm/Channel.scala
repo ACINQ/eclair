@@ -2108,21 +2108,29 @@ class Channel(val nodeParams: NodeParams, val channelKeys: ChannelKeys, val wall
       // Note that if we sent two closing_complete in a row, without waiting for their closing_sig for the first one,
       // this will fail because we only care about our latest closing_complete. This is fine, we should receive their
       // closing_sig for the last closing_complete afterwards.
-      MutualClose.receiveSimpleClosingSig(channelKeys, d.commitments.latest, d.proposedClosingTxs.last, closingSig, localClosingComplete_opt, remoteCloseeNonce_opt) match {
-        case Left(f) =>
-          log.warning("invalid closing_sig: {}", f.getMessage)
-          remoteCloseeNonce_opt = closingSig.nextCloseeNonce_opt
-          stay() sending Warning(d.channelId, f.getMessage)
-        case Right(signedClosingTx) =>
-          log.debug("received signatures for local mutual close transaction: {}", signedClosingTx.tx)
-          val d1 = if (!d.publishedClosingTxs.exists(_.tx.txid == signedClosingTx.tx.txid)) {
-            d.copy(publishedClosingTxs = d.publishedClosingTxs :+ signedClosingTx)
-          } else {
-            // Since we're using a list and not a set, we explicitly avoid storing duplicate transactions.
-            d
+      d.proposedClosingTxs.lastOption match {
+        case None =>
+          // We haven't sent closing_complete (e.g. because we have nothing at stake or they didn't send their closing nonce):
+          // there is nothing they can sign.
+          log.warning("ignoring closing_sig: we haven't sent closing_complete")
+          stay() sending Warning(d.channelId, "unexpected closing_sig")
+        case Some(closingTxs) =>
+          MutualClose.receiveSimpleClosingSig(channelKeys, d.commitments.latest, closingTxs, closingSig, localClosingComplete_opt, remoteCloseeNonce_opt) match {
+            case Left(f) =>
+              log.warning("invalid closing_sig: {}", f.getMessage)
+              remoteCloseeNonce_opt = closingSig.nextCloseeNonce_opt
+              stay() sending Warning(d.channelId, f.getMessage)
+            case Right(signedClosingTx) =>
+              log.debug("received signatures for local mutual close transaction: {}", signedClosingTx.tx)
+              val d1 = if (!d.publishedClosingTxs.exists(_.tx.txid == signedClosingTx.tx.txid)) {
+                d.copy(publishedClosingTxs = d.publishedClosingTxs :+ signedClosingTx)
+              } else {
+                // Since we're using a list and not a set, we explicitly avoid storing duplicate transactions.
+                d
+              }
+              remoteCloseeNonce_opt = closingSig.nextCloseeNonce_opt
+              stay() using d1 storing() calling doPublish(signedClosingTx, localPaysClosingFees = true)
           }
-          remoteCloseeNonce_opt = closingSig.nextCloseeNonce_opt
-          stay() using d1 storing() calling doPublish(signedClosingTx, localPaysClosingFees = true)
       }
 
     case Event(_: AnnouncementSignatures, _: DATA_NEGOTIATING_SIMPLE) =>
