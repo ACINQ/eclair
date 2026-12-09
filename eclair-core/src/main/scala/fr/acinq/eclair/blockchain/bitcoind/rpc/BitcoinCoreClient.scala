@@ -182,11 +182,14 @@ class BitcoinCoreClient(val rpcClient: BitcoinJsonRPCClient, val lockUtxos: Bool
   /**
    * Find the transaction spending a given output. Requires `txospenderindex` on the bitcoin core node we're connecting to.
    *
+   * Bitcoin Core looks in the mempool first, then waits for the txospenderindex to catch up with the tip before looking
+   * it up. We disable the mempool-only fallback: if the index is unavailable, this fails instead of returning None.
+   *
    * @param outPoint transaction output
    * @return the transaction that spent this output along with the id of the block it was published in if any, or None if no spending transaction was found
    */
   def findSpendingTx(outPoint: OutPoint)(implicit ec: ExecutionContext): Future[Option[(Transaction, Option[BlockId])]] = {
-    val options = JObject(List("return_spending_tx" -> JBool(true)))
+    val options = JObject(List("return_spending_tx" -> JBool(true), "mempool_only" -> JBool(false)))
     rpcClient.invoke("gettxspendingprevout", Seq(OutpointArg(outPoint.txid, outPoint.index)), options).collect {
       case JArray(results) => results.flatMap(result => {
         val tx_opt = (result \ "spendingtx").extractOpt[String].map(Transaction.read)

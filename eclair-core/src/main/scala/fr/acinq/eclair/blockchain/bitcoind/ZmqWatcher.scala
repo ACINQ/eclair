@@ -166,10 +166,9 @@ object ZmqWatcher {
    */
   private case class CheckAfterBlock(blockHeight: BlockHeight) extends NextCheck
   /**
-   * When checking whether a watched output was spent was inconclusive (e.g. we detected that it was spent, but
-   * couldn't find the spending transaction), we must check again at every new block until we reach a conclusion.
-   * This happens when the txospenderindex is lagging behind the tip: the spending tx may be in a block that was
-   * already analyzed before the watch was set, so we wouldn't detect it otherwise.
+   * When we couldn't check whether a watched output was spent (e.g. the RPC call failed), we must check again at every
+   * new block until we succeed: the spending tx may be in a block that was already analyzed before the watch was set,
+   * so we wouldn't detect it otherwise.
    */
   private case object CheckAtEveryBlock extends NextCheck
   // @formatter:on
@@ -477,48 +476,26 @@ private class ZmqWatcher(nodeParams: NodeParams, blockHeight: AtomicLong, client
   }
 
   /**
-   * Funds are at risk if one of our channel outputs has been spent, so we must find the spending transaction. When we
-   * cannot reach a conclusion, we keep checking at every new block: this is only called when the watch is set, so we
-   * would otherwise never detect that spend (spends that happen while we're watching are detected by watching the
-   * mempool and new blocks, which doesn't require any RPC call).
+   * Funds are at risk if one of our channel outputs has been spent, so we must find the spending transaction. When the
+   * check fails, we keep checking at every new block: this is only called when the watch is set, so we would otherwise
+   * never detect that spend (spends that happen while we're watching are detected by watching the mempool and new
+   * blocks, which doesn't require any RPC call).
    */
   private def checkOurChannelSpent(w: WatchSpent[_ <: WatchSpentTriggered], retryPending: Boolean): Future[Unit] = {
     // We reached a conclusion: there is no need to check again at every new block.
     def conclusive(): Unit = if (retryPending) context.self ! ClearNextCheck(w)
 
-    // We couldn't tell whether the output was spent, or couldn't find the spending tx: we must check again at the
-    // next block, otherwise we would never detect that spend.
+    // The check failed: we must check again at the next block, otherwise we would never detect that spend.
     def inconclusive(): Unit = context.self ! SetNextCheck(w, CheckAtEveryBlock)
 
-    // gettxout: cheap and index-free, settles the common case (output unspent). We don't use getrawtransaction to check
-    // the parent tx: the txindex may lag behind the tip and make a confirmed parent look unpublished.
-    client.isTransactionOutputSpendable(w.outPoint, includeMempool = true).flatMap {
-      case true =>
+    client.findSpendingTx(w.outPoint).map {
+      case Some((spendingTx, _)) =>
+        log.info("found tx spending {}: txid={}", w.outPoint, spendingTx.txid)
+        context.self ! ProcessNewTransaction(spendingTx)
         conclusive()
-        Future.successful(())
-      case false =>
-        // The output is either spent or the parent not published yet.
-        for {
-          // getblockcount + getindexinfo: a missing spending tx only means "not published" if the txospenderindex was
-          // synced. We must check *before* the lookup: if the index caught up in between, we would miss the spend.
-          currentHeight <- client.getBlockHeight()
-          indexInfos <- client.getIndexInfo()
-          indexSynced = indexInfos.get("txospenderindex").exists(_.bestBlockHeight >= currentHeight.toInt)
-          // gettxspendingprevout: finds the spending tx in the mempool or in the txospenderindex.
-          spendingTx_opt <- client.findSpendingTx(w.outPoint)
-        } yield spendingTx_opt match {
-          case Some((spendingTx, _)) =>
-            log.info("found tx spending {}: txid={}", w.outPoint, spendingTx.txid)
-            context.self ! ProcessNewTransaction(spendingTx)
-            conclusive()
-          case None if indexSynced =>
-            // The parent tx isn't published: if it is later, ZMQ will notify us of the spend.
-            conclusive()
-          case None =>
-            // The index is lagging: we can't tell, so we retry at the next block.
-            log.warn("could not find the spending tx of {} and the txospenderindex is lagging behind the tip (funds may be at risk): retrying at the next block", w.outPoint)
-            inconclusive()
-        }
+      case None =>
+        // The output is unspent or its parent tx isn't published: we will detect future spends via ZMQ.
+        conclusive()
     }.recover {
       case error =>
         log.warn(s"could not check whether ${w.outPoint} was spent, retrying at the next block", error)
