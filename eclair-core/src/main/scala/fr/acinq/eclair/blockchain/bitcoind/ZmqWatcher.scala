@@ -484,22 +484,21 @@ private class ZmqWatcher(nodeParams: NodeParams, blockHeight: AtomicLong, client
     // next block, otherwise we would never detect that spend.
     def inconclusive(): Unit = context.self ! SetWatchHint(w, RetryCheckSpent)
 
-    // Note that we don't use getrawtransaction to check whether the parent tx was published: it relies on the txindex,
-    // which may be lagging behind the tip (just like the txospenderindex), in which case we would wrongly conclude
-    // that the output cannot have been spent yet.
+    // gettxout: cheap and index-free, settles the common case (output unspent). We don't use getrawtransaction to check
+    // the parent tx: the txindex may lag behind the tip and make a confirmed parent look unpublished.
     client.isTransactionOutputSpendable(w.outPoint, includeMempool = true).flatMap {
       case true =>
-        // The output exists and hasn't been spent.
         conclusive()
         Future.successful(())
       case false =>
-        // The output has been spent, or its parent tx hasn't been published: let's look for a spending tx in the
-        // mempool and in the txospenderindex. We check whether the txospenderindex is synced *before* looking for the
-        // spending tx: if it was synced before we looked, a negative answer is definitive.
+        // The output is either spent or the parent not published yet.
         for {
+          // getblockcount + getindexinfo: a missing spending tx only means "not published" if the txospenderindex was
+          // synced. We must check *before* the lookup: if the index caught up in between, we would miss the spend.
           currentHeight <- client.getBlockHeight()
           indexInfos <- client.getIndexInfo()
           indexSynced = indexInfos.get("txospenderindex").exists(_.bestBlockHeight >= currentHeight.toInt)
+          // gettxspendingprevout: finds the spending tx in the mempool or in the txospenderindex.
           spendingTx_opt <- client.findSpendingTx(w.outPoint)
         } yield spendingTx_opt match {
           case Some((spendingTx, _)) =>
@@ -507,9 +506,10 @@ private class ZmqWatcher(nodeParams: NodeParams, blockHeight: AtomicLong, client
             context.self ! ProcessNewTransaction(spendingTx)
             conclusive()
           case None if indexSynced =>
-            // The parent tx hasn't been published, so this output cannot have been spent yet.
+            // The parent tx isn't published: if it is later, ZMQ will notify us of the spend.
             conclusive()
           case None =>
+            // The index is lagging: we can't tell, so we retry at the next block.
             log.warn("could not find the spending tx of {} and the txospenderindex is lagging behind the tip (funds may be at risk): retrying at the next block", w.outPoint)
             inconclusive()
         }
