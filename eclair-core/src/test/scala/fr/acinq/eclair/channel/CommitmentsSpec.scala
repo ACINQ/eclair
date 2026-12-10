@@ -16,6 +16,7 @@
 
 package fr.acinq.eclair.channel
 
+import com.softwaremill.quicklens.{ModifyPimp, QuicklensEach}
 import fr.acinq.bitcoin.scalacompat.Crypto.PublicKey
 import fr.acinq.bitcoin.scalacompat.{ByteVector32, ByteVector64, DeterministicWallet, OutPoint, Satoshi, SatoshiLong, TxOut}
 import fr.acinq.eclair.TestUtils.randomTxId
@@ -146,6 +147,36 @@ class CommitmentsSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with 
     val Right((ac8, _)) = ac7.receiveRevocation(revocation4, maxDustExposure)
     assert(ac8.availableBalanceForSend == a - p)
     assert(ac8.availableBalanceForReceive == b + p)
+  }
+
+  test("reject revocation with a secret that doesn't match previous secrets") { f =>
+    import f._
+
+    val maxDustExposure = 500000 sat
+    val ac0 = alice.stateData.asInstanceOf[DATA_NORMAL].commitments
+    val bc0 = bob.stateData.asInstanceOf[DATA_NORMAL].commitments
+
+    // Bob revokes his commitment #0.
+    val (_, cmdAdd1) = makeCmdAdd(10_000_000 msat, bob.underlyingActor.nodeParams.nodeId, currentBlockHeight)
+    val Right((ac1, add1)) = ac0.sendAdd(cmdAdd1, currentBlockHeight, alice.underlyingActor.nodeParams.channelConf, alice.underlyingActor.nodeParams.onChainFeeConf)
+    val Right(bc1) = bc0.receiveAdd(add1, currentBlockHeight)
+    val Right((ac2, commit1)) = ac1.sendCommit(alice.underlyingActor.channelKeys, Map.empty)
+    val Right((bc2, revocation1)) = bc1.receiveCommit(commit1, bob.underlyingActor.channelKeys)
+    val Right((ac3, _)) = ac2.receiveRevocation(revocation1, maxDustExposure)
+    val Right((_, commit2)) = bc2.sendCommit(bob.underlyingActor.channelKeys, Map.empty)
+    val Right((ac4, _)) = ac3.receiveCommit(commit2, alice.underlyingActor.channelKeys)
+    assert(ac4.remoteCommitIndex == 1)
+
+    // Alice signs a new commitment for Bob, and waits for Bob to revoke his commitment #1.
+    val (_, cmdAdd2) = makeCmdAdd(10_000_000 msat, bob.underlyingActor.nodeParams.nodeId, currentBlockHeight)
+    val Right((ac5, _)) = ac4.sendAdd(cmdAdd2, currentBlockHeight, alice.underlyingActor.nodeParams.channelConf, alice.underlyingActor.nodeParams.onChainFeeConf)
+    val Right((ac6, _)) = ac5.sendCommit(alice.underlyingActor.channelKeys, Map.empty)
+
+    // Bob's per-commitment secret for his commitment #1 matches the per-commitment point he sent, but isn't derived from
+    // his previous secrets: it cannot be added to Alice's shachain.
+    val invalidSecret = randomKey()
+    val ac7 = ac6.modify(_.active.each.remoteCommit.remotePerCommitmentPoint).setTo(invalidSecret.publicKey)
+    assert(ac7.receiveRevocation(RevokeAndAck(ac7.channelId, invalidSecret, randomKey().publicKey), maxDustExposure) == Left(InvalidRevocation(ac7.channelId)))
   }
 
   test("correct values for availableForSend/availableForReceive (failure case)") { f =>
