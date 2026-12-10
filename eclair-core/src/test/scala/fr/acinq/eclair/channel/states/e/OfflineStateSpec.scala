@@ -200,6 +200,113 @@ class OfflineStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     awaitCond(bob.stateName == NORMAL)
   }
 
+  /**
+   * alice                   bob
+   *   |----- add(X) ------->|
+   *   |<----- sig/rev ----->|  X is cross-signed
+   *   |<---- fail(X) -------|
+   *   |<------ sig ---------|
+   *   |------- rev -------->|
+   *   |------- sig -------->|  alice signs bob's next commitment, without X
+   *   |  X------ rev -------|  alice doesn't receive bob's revocation for his commitment containing X
+   *   |----- add(A) ---X    |  alice cannot sign A before receiving bob's revocation
+   *   |<---- shutdown ------|  alice stays in NORMAL because she has a pending unsigned htlc
+   *   |    disconnection    |  A is discarded
+   *
+   * @return bob's commitment containing X (that should be revoked), X, and the messages bob sends after reconnecting.
+   */
+  private def disconnectWithPendingRemoteShutdown(f: FixtureParam): (Transaction, UpdateAddHtlc, RevokeAndAck, Shutdown) = {
+    import f._
+
+    val (_, htlcX) = addHtlc(50_000_000 msat, alice, bob, alice2bob, bob2alice)
+    crossSign(alice, bob, alice2bob, bob2alice)
+    val bobCommitTxWithX = bob.signCommitTx()
+    failHtlc(htlcX.id, bob, alice, bob2alice, alice2bob)
+    bob ! CMD_SIGN()
+    bob2alice.expectMsgType[CommitSig]
+    bob2alice.forward(alice)
+    alice2bob.expectMsgType[RevokeAndAck]
+    alice2bob.forward(bob)
+    alice2bob.expectMsgType[CommitSig]
+    alice2bob.forward(bob)
+    val revB = bob2alice.expectMsgType[RevokeAndAck]
+    // Alice is still waiting for Bob's revocation: his current commitment contains X.
+    assert(alice.stateData.asInstanceOf[DATA_NORMAL].commitments.remoteNextCommitInfo.isLeft)
+
+    alice ! CMD_ADD_HTLC(ActorRef.noSender, 1_000_000 msat, randomBytes32(), CltvExpiryDelta(144).toCltvExpiry(currentBlockHeight), TestConstants.emptyOnionPacket, None, Reputation.Score.max(accountable = false), None, localOrigin(TestProbe().ref))
+    alice2bob.expectMsgType[UpdateAddHtlc]
+    bob ! CMD_CLOSE(TestProbe().ref, None, None)
+    bob2alice.expectMsgType[Shutdown]
+    bob2alice.forward(alice)
+    awaitCond(alice.stateData.asInstanceOf[DATA_NORMAL].remoteShutdown.nonEmpty)
+    assert(alice.stateName == NORMAL)
+    alice2bob.expectNoMessage(100 millis)
+
+    disconnect(alice, bob)
+    // A is failed upstream when it is discarded on disconnection.
+    val settledA = alice2relayer.expectMsgType[RES_ADD_SETTLED[Origin, HtlcResult]]
+    assert(settledA.result.isInstanceOf[HtlcResult.DisconnectedBeforeSigned])
+    reconnect(alice, bob, alice2bob, bob2alice)
+    alice2bob.expectMsgType[ChannelReestablish]
+    alice2bob.forward(bob)
+    bob2alice.expectMsgType[ChannelReestablish]
+    bob2alice.forward(alice)
+    // Alice forgets Bob's shutdown: he must retransmit it, and the htlc she was waiting for has been discarded.
+    awaitCond(alice.stateName == NORMAL)
+    assert(alice.stateData.asInstanceOf[DATA_NORMAL].remoteShutdown.isEmpty)
+    assert(alice.stateData.asInstanceOf[DATA_NORMAL].closeStatus_opt.isEmpty)
+    // Bob re-sends his revocation and his shutdown.
+    bob2alice.expectMsg(revB)
+    val shutdownB = bob2alice.expectMsgType[Shutdown]
+    (bobCommitTxWithX, htlcX, revB, shutdownB)
+  }
+
+  test("re-send lost revocation with pending remote shutdown and discarded unsigned htlcs", Tag(IgnoreChannelUpdates)) { f =>
+    import f._
+
+    val (bobCommitTxWithX, htlcX, revB, shutdownB) = disconnectWithPendingRemoteShutdown(f)
+    val bobCommitIndexWithX = alice.stateData.asInstanceOf[DATA_NORMAL].commitments.remoteCommitIndex
+
+    // Alice stores Bob's revocation and relays the failure of X upstream.
+    bob2alice.forward(alice, revB)
+    awaitCond(alice.stateData.asInstanceOf[DATA_NORMAL].commitments.remoteCommitIndex == bobCommitIndexWithX + 1)
+    assert(alice.stateData.asInstanceOf[DATA_NORMAL].commitments.remoteNextCommitInfo.isRight)
+    assert(alice.stateName == NORMAL)
+    val settledX = alice2relayer.expectMsgType[RES_ADD_SETTLED[Origin, HtlcResult]]
+    assert(settledX.htlc == htlcX)
+    assert(settledX.result.isInstanceOf[HtlcResult.RemoteFail])
+
+    // Alice then receives Bob's shutdown and starts closing the channel.
+    bob2alice.forward(alice, shutdownB)
+    alice2bob.expectMsgType[Shutdown]
+    awaitCond(alice.stateName == NEGOTIATING || alice.stateName == NEGOTIATING_SIMPLE)
+
+    // If Bob publishes his revoked commitment containing X, Alice can claim X.
+    alice ! WatchFundingSpentTriggered(bobCommitTxWithX)
+    awaitCond(alice.stateName == CLOSING)
+    val rcp = alice.stateData.asInstanceOf[DATA_CLOSING].revokedCommitPublished.head
+    assert(rcp.commitTx.txid == bobCommitTxWithX.txid)
+    assert(rcp.htlcOutputs.size == 1)
+  }
+
+  test("re-send lost revocation after shutdown with pending remote shutdown and discarded unsigned htlcs", Tag(IgnoreChannelUpdates)) { f =>
+    import f._
+
+    val (_, htlcX, revB, shutdownB) = disconnectWithPendingRemoteShutdown(f)
+
+    // Alice receives Bob's shutdown first: she cannot start closing the channel before receiving his revocation.
+    bob2alice.forward(alice, shutdownB)
+    alice2bob.expectMsgType[Shutdown]
+    awaitCond(alice.stateName == SHUTDOWN)
+
+    // Alice receives Bob's revocation and starts closing the channel.
+    bob2alice.forward(alice, revB)
+    val settledX = alice2relayer.expectMsgType[RES_ADD_SETTLED[Origin, HtlcResult]]
+    assert(settledX.htlc == htlcX)
+    assert(settledX.result.isInstanceOf[HtlcResult.RemoteFail])
+    awaitCond(alice.stateName == NEGOTIATING || alice.stateName == NEGOTIATING_SIMPLE)
+  }
+
   test("re-send lost signature after revocation", Tag(IgnoreChannelUpdates)) { f =>
     import f._
     // alice         bob
@@ -369,7 +476,7 @@ class OfflineStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
 
     // alice is able to claim its main output
     val claimMainOutput = alice2blockchain.expectMsgType[PublishFinalTx].tx
-    Transaction.correctlySpends(claimMainOutput, bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimMainOutput.correctlySpends(bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
   }
 
   def reconnectWithOutdatedCommitment(f: FixtureParam): Transaction = {
@@ -427,7 +534,7 @@ class OfflineStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     alice2blockchain.expectFinalTxPublished(localCommitPublished.commitTx.txid)
     val anchorTx = alice2blockchain.expectReplaceableTxPublished[ClaimLocalAnchorTx]
     val mainDelayedTx = alice2blockchain.expectFinalTxPublished("local-main-delayed")
-    Transaction.correctlySpends(mainDelayedTx.tx, localCommitPublished.commitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    mainDelayedTx.tx.correctlySpends(localCommitPublished.commitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectWatchTxConfirmed(localCommitPublished.commitTx.txid)
     alice2blockchain.expectWatchOutputsSpent(Seq(mainDelayedTx.input, anchorTx.input.outPoint))
     alice2blockchain.expectNoMessage(100 millis)
@@ -435,7 +542,7 @@ class OfflineStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     // alice is still able to spent bob's commitment if he decides to publish it anyway
     alice ! WatchFundingSpentTriggered(bobCommitTx)
     val claimMainOutput = alice2blockchain.expectMsgType[PublishFinalTx].tx
-    Transaction.correctlySpends(claimMainOutput, bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimMainOutput.correctlySpends(bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
 
     // alice wins the race
     alice ! WatchTxConfirmedTriggered(BlockHeight(0), 0, localCommitPublished.commitTx)
@@ -453,7 +560,7 @@ class OfflineStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     alice2blockchain.expectFinalTxPublished(localCommitPublished.commitTx.txid)
     val anchorTx = alice2blockchain.expectReplaceableTxPublished[ClaimLocalAnchorTx]
     val mainDelayedTx = alice2blockchain.expectFinalTxPublished("local-main-delayed")
-    Transaction.correctlySpends(mainDelayedTx.tx, localCommitPublished.commitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    mainDelayedTx.tx.correctlySpends(localCommitPublished.commitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectWatchTxConfirmed(localCommitPublished.commitTx.txid)
     alice2blockchain.expectWatchOutputsSpent(Seq(mainDelayedTx.input, anchorTx.input.outPoint))
     alice2blockchain.expectNoMessage(100 millis)
@@ -461,7 +568,7 @@ class OfflineStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     // alice is still able to spent bob's commitment if he decides to publish it anyway
     alice ! WatchFundingSpentTriggered(bobCommitTx)
     val claimMainOutput = alice2blockchain.expectMsgType[PublishFinalTx].tx
-    Transaction.correctlySpends(claimMainOutput, bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimMainOutput.correctlySpends(bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
 
     // bob wins the race
     alice ! WatchTxConfirmedTriggered(BlockHeight(0), 0, bobCommitTx)
@@ -493,7 +600,7 @@ class OfflineStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     val anchorTx = alice2blockchain.expectReplaceableTxPublished[ClaimLocalAnchorTx]
     val mainDelayedTx = alice2blockchain.expectFinalTxPublished("local-main-delayed")
     val htlcTimeoutTx = alice2blockchain.expectReplaceableTxPublished[HtlcTimeoutTx]
-    Transaction.correctlySpends(mainDelayedTx.tx, localCommitPublished.commitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    mainDelayedTx.tx.correctlySpends(localCommitPublished.commitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectWatchTxConfirmed(localCommitPublished.commitTx.txid)
     alice2blockchain.expectWatchOutputsSpent(Seq(mainDelayedTx.input, anchorTx.input.outPoint, htlcTimeoutTx.input.outPoint))
     alice2blockchain.expectNoMessage(100 millis)
@@ -504,9 +611,9 @@ class OfflineStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     // alice is able to claim her main output and the htlc (once it times out)
     alice2blockchain.expectReplaceableTxPublished[ClaimRemoteAnchorTx]
     val claimMainOutput = alice2blockchain.expectMsgType[PublishFinalTx].tx
-    Transaction.correctlySpends(claimMainOutput, bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimMainOutput.correctlySpends(bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     val claimHtlc = alice2blockchain.expectReplaceableTxPublished[ClaimHtlcTimeoutTx]
-    Transaction.correctlySpends(claimHtlc.sign(), bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimHtlc.sign().correctlySpends(bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
   }
 
   test("counterparty lies about having a more recent commitment and publishes revoked commitment", Tag(IgnoreChannelUpdates)) { f =>
@@ -531,7 +638,7 @@ class OfflineStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     alice2blockchain.expectFinalTxPublished(localCommitPublished.commitTx.txid)
     val anchorTx = alice2blockchain.expectReplaceableTxPublished[ClaimLocalAnchorTx]
     val mainDelayedTx = alice2blockchain.expectFinalTxPublished("local-main-delayed")
-    Transaction.correctlySpends(mainDelayedTx.tx, localCommitPublished.commitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    mainDelayedTx.tx.correctlySpends(localCommitPublished.commitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     val htlcTimeoutTx = alice2blockchain.expectReplaceableTxPublished[HtlcTimeoutTx]
     alice2blockchain.expectWatchTxConfirmed(localCommitPublished.commitTx.txid)
     alice2blockchain.expectWatchOutputsSpent(Seq(mainDelayedTx.input, anchorTx.input.outPoint, htlcTimeoutTx.input.outPoint))
@@ -543,9 +650,9 @@ class OfflineStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     // alice is able to claim all outputs
     assert(bobRevokedCommitTx.txOut.length == 4)
     val claimMainOutput = alice2blockchain.expectMsgType[PublishFinalTx].tx
-    Transaction.correctlySpends(claimMainOutput, bobRevokedCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimMainOutput.correctlySpends(bobRevokedCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     val claimRevokedOutput = alice2blockchain.expectMsgType[PublishFinalTx].tx
-    Transaction.correctlySpends(claimRevokedOutput, bobRevokedCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimRevokedOutput.correctlySpends(bobRevokedCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     assert(claimRevokedOutput.txIn.head.outPoint.index != claimMainOutput.txIn.head.outPoint.index)
   }
 
@@ -590,7 +697,7 @@ class OfflineStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     bob2blockchain.expectFinalTxPublished(localCommitPublished.commitTx.txid)
     val anchorTx = bob2blockchain.expectReplaceableTxPublished[ClaimLocalAnchorTx]
     val mainDelayedTx = bob2blockchain.expectFinalTxPublished("local-main-delayed")
-    Transaction.correctlySpends(mainDelayedTx.tx, localCommitPublished.commitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    mainDelayedTx.tx.correctlySpends(localCommitPublished.commitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     bob2blockchain.expectWatchTxConfirmed(localCommitPublished.commitTx.txid)
     bob2blockchain.expectWatchOutputsSpent(Seq(mainDelayedTx.input, anchorTx.input.outPoint))
     bob2blockchain.expectMsgType[WatchOutputSpent]

@@ -477,6 +477,21 @@ class NegotiatingStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike 
     bob2alice.expectNoMessage(100 millis)
   }
 
+  test("recv ClosingSigned (fee greater than channel capacity, fundee)") { f =>
+    import f._
+    bobClose(f)
+    alice2bob.expectMsgType[ClosingSigned]
+    assert(bob.stateData.asInstanceOf[DATA_NEGOTIATING].commitments.latest.localCommit.spec.toLocal > 0.msat)
+    // Alice proposes a huge fee without a fee range: Bob must not compute (and store) an overflowing counter-proposal.
+    val (aliceClosing, _) = makeLegacyClosingSigned(f, Satoshi(Long.MaxValue))
+    alice2bob.send(bob, aliceClosing)
+    bob2alice.expectMsgType[Warning]
+    bob2alice.expectNoMessage(100 millis)
+    assert(bob.stateName == NEGOTIATING)
+    assert(bob.stateData.asInstanceOf[DATA_NEGOTIATING].closingTxProposed.last.isEmpty)
+    assert(bob.stateData.asInstanceOf[DATA_NEGOTIATING].bestUnpublishedClosingTx_opt.isEmpty)
+  }
+
   test("recv ClosingSigned (fee higher than commit tx fee)") { f =>
     import f._
     val commitment = alice.stateData.asInstanceOf[DATA_NORMAL].commitments.latest
@@ -537,6 +552,34 @@ class NegotiatingStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike 
 
   test("recv ClosingSig (invalid signature type, simple taproot channels)", Tag(ChannelStateTestsTags.SimpleClose), Tag(ChannelStateTestsTags.OptionSimpleTaproot)) { f =>
     testReceiveClosingSigWrongSignatureType(f, ZeroFeeHtlcTxSimpleTaprootChannelCommitmentFormat)
+  }
+
+  def testReceiveClosingSigWithoutClosingComplete(f: FixtureParam): Unit = {
+    import f._
+    aliceClose(f)
+    val aliceClosingComplete = alice2bob.expectMsgType[ClosingComplete]
+    // Bob has nothing at stake: he doesn't send closing_complete.
+    bob2alice.expectNoMessage(100 millis)
+    assert(bob.stateData.asInstanceOf[DATA_NEGOTIATING_SIMPLE].proposedClosingTxs.isEmpty)
+    // Alice sends closing_sig even though Bob didn't send closing_complete: Bob must ignore it.
+    val closingSig = ClosingSig(bob.stateData.channelId, aliceClosingComplete.closeeScriptPubKey, aliceClosingComplete.closerScriptPubKey, aliceClosingComplete.fees, aliceClosingComplete.lockTime, TlvStream(ClosingTlv.CloserOutputOnly(randomBytes64())))
+    alice2bob.forward(bob, closingSig)
+    assert(bob2alice.expectMsgType[Warning].channelId == bob.stateData.channelId)
+    bob2blockchain.expectNoMessage(100 millis)
+    assert(bob.stateName == NEGOTIATING_SIMPLE)
+    // Bob can still sign Alice's closing transaction.
+    alice2bob.forward(bob, aliceClosingComplete)
+    bob2alice.expectMsgType[ClosingSig]
+    bob2blockchain.expectMsgType[PublishFinalTx]
+    assert(bob.stateName == NEGOTIATING_SIMPLE)
+  }
+
+  test("recv ClosingSig (without closing_complete)", Tag(ChannelStateTestsTags.SimpleClose), Tag(ChannelStateTestsTags.NoPushAmount)) { f =>
+    testReceiveClosingSigWithoutClosingComplete(f)
+  }
+
+  test("recv ClosingSig (without closing_complete, simple taproot channels)", Tag(ChannelStateTestsTags.SimpleClose), Tag(ChannelStateTestsTags.OptionSimpleTaproot), Tag(ChannelStateTestsTags.NoPushAmount)) { f =>
+    testReceiveClosingSigWithoutClosingComplete(f)
   }
 
   def testReceiveClosingCompleteBothOutputs(f: FixtureParam, commitmentFormat: CommitmentFormat): Unit = {

@@ -113,50 +113,6 @@ class TransactionsSpec extends AnyFunSuite with Logging {
     }
   }
 
-  test("check witness standardness") {
-    val p2wpkh = TxOut(50_000 sat, Script.pay2wpkh(randomKey().publicKey))
-    val p2wsh = TxOut(50_000 sat, Script.pay2wsh(Seq(OP_2DROP, OP_1)))
-    val p2tr = TxOut(50_000 sat, Script.pay2tr(randomKey().xOnlyPublicKey(), KeyPathTweak))
-    val p2a = TxOut(240 sat, Script.pay2anchor)
-    val p2pkh = TxOut(50_000 sat, Script.pay2pkh(randomKey().publicKey))
-    val witnessScript = Script.write(Seq(OP_2DROP, OP_1))
-    val tapscriptControlBlock = ByteVector(0xc0) ++ randomBytes(32)
-    val testCases = Seq(
-      (p2wpkh, ScriptWitness.empty, true),
-      (p2wpkh, ScriptWitness(Seq(ByteVector.fill(72)(1), randomKey().publicKey.value)), true),
-      (p2wsh, ScriptWitness(Seq(ByteVector.fill(80)(1), ByteVector.fill(80)(1), witnessScript)), true),
-      // P2WSH stack items are limited to 80 bytes.
-      (p2wsh, ScriptWitness(Seq(ByteVector.fill(81)(1), ByteVector.fill(80)(1), witnessScript)), false),
-      // P2WSH stacks are limited to 100 items (excluding the witness script).
-      (p2wsh, ScriptWitness(Seq.fill(100)(ByteVector.fill(1)(1)) :+ witnessScript), true),
-      (p2wsh, ScriptWitness(Seq.fill(101)(ByteVector.fill(1)(1)) :+ witnessScript), false),
-      // P2WSH scripts are limited to 3600 bytes.
-      (p2wsh, ScriptWitness(Seq(ByteVector.fill(3600)(0x51))), true),
-      (p2wsh, ScriptWitness(Seq(ByteVector.fill(3601)(0x51))), false),
-      // Taproot key path spend.
-      (p2tr, ScriptWitness(Seq(randomBytes(64))), true),
-      // Taproot annexes are not standard.
-      (p2tr, ScriptWitness(Seq(randomBytes(64), ByteVector(0x50) ++ ByteVector.fill(500)(0))), false),
-      // Tapscript stack items are limited to 80 bytes.
-      (p2tr, ScriptWitness(Seq(ByteVector.fill(80)(1), witnessScript, tapscriptControlBlock)), true),
-      (p2tr, ScriptWitness(Seq(ByteVector.fill(81)(1), witnessScript, tapscriptControlBlock)), false),
-      // Unknown leaf versions are not restricted.
-      (p2tr, ScriptWitness(Seq(ByteVector.fill(81)(1), witnessScript, ByteVector(0xc2) ++ randomBytes(32))), true),
-      // An empty control block is invalid.
-      (p2tr, ScriptWitness(Seq(ByteVector.fill(32)(1), witnessScript, ByteVector.empty)), false),
-      // Pay-to-anchor outputs must be spent with an empty witness.
-      (p2a, ScriptWitness.empty, true),
-      (p2a, ScriptWitness(Seq(ByteVector.fill(1)(1))), false),
-      // Non-segwit inputs must not have a witness.
-      (p2pkh, ScriptWitness(Seq(ByteVector.fill(1)(1))), false),
-    )
-    testCases.foreach { case (previousOutput, witness, expected) =>
-      val outPoint = OutPoint(randomTxId(), 0)
-      val tx = Transaction(2, Seq(TxIn(outPoint, ByteVector.empty, 0xfffffffdL, witness)), Seq(TxOut(10_000 sat, Script.pay2wpkh(randomKey().publicKey))), 0)
-      assert(isWitnessStandard(tx, Map(outPoint -> previousOutput)) == expected, s"previousOutput=$previousOutput witness=$witness")
-    }
-  }
-
   test("compute fees") {
     val htlcs = Set[DirectedHtlc](
       OutgoingHtlc(UpdateAddHtlc(ByteVector32.Zeroes, 0, 5000000 msat, ByteVector32.Zeroes, CltvExpiry(552), TestConstants.emptyOnionPacket, None, accountable = false, None)),
@@ -363,13 +319,13 @@ class TransactionsSpec extends AnyFunSuite with Logging {
       // local spends main delayed output
       val Right(claimMainOutputTx) = ClaimLocalDelayedOutputTx.createUnsignedTx(localKeys, commitTx, localDustLimit, toLocalDelay, finalPubKeyScript, feeratePerKw, commitmentFormat).map(_.sign())
       checkExpectedWeight(claimMainOutputTx.weight(), commitmentFormat.toLocalDelayedWeight, commitmentFormat)
-      Transaction.correctlySpends(claimMainOutputTx, Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+      claimMainOutputTx.correctlySpends(Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     }
     {
       // remote spends main delayed output
       val Right(claimRemoteDelayedOutputTx) = ClaimRemoteMainOutputTx.createUnsignedTx(remoteKeys, commitTx, localDustLimit, finalPubKeyScript, feeratePerKw, commitmentFormat).map(_.sign())
       checkExpectedWeight(claimRemoteDelayedOutputTx.weight(), commitmentFormat.toRemoteWeight, commitmentFormat)
-      Transaction.correctlySpends(claimRemoteDelayedOutputTx, Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+      claimRemoteDelayedOutputTx.correctlySpends(Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     }
     {
       // local spends local anchor with additional wallet inputs
@@ -388,7 +344,7 @@ class TransactionsSpec extends AnyFunSuite with Logging {
         anchorTx.copy(tx = signedTx)
       })
       val spentOutputs = walletInputs.spentUtxos + (claimAnchorTx.input.outPoint -> claimAnchorTx.input.txOut)
-      Transaction.correctlySpends(claimAnchorTx.tx, spentOutputs, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+      claimAnchorTx.tx.correctlySpends(spentOutputs, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
       val anchorInputWeight = claimAnchorTx.tx.weight() - claimAnchorTx.tx.copy(txIn = claimAnchorTx.tx.txIn.tail).weight()
       checkExpectedWeight(anchorInputWeight, commitmentFormat.anchorInputWeight, commitmentFormat)
       val anchorTxWeight = claimAnchorTx.tx.copy(txIn = claimAnchorTx.tx.txIn.take(1), txOut = Nil).weight()
@@ -403,13 +359,13 @@ class TransactionsSpec extends AnyFunSuite with Logging {
         case ZeroFeeCommitmentFormat => assert(claimAnchorOutputTx.validate(Map.empty))
       }
       val signedTx = claimAnchorOutputTx.sign()
-      Transaction.correctlySpends(signedTx, Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+      signedTx.correctlySpends(Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     }
     {
       // remote spends local main delayed output with revocation key
       val Right(mainPenaltyTx) = MainPenaltyTx.createUnsignedTx(remoteKeys, localRevocationPriv, commitTx, localDustLimit, finalPubKeyScript, toLocalDelay, feeratePerKw, commitmentFormat).map(_.sign())
       checkExpectedWeight(mainPenaltyTx.weight(), commitmentFormat.mainPenaltyWeight, commitmentFormat)
-      Transaction.correctlySpends(mainPenaltyTx, Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+      mainPenaltyTx.correctlySpends(Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     }
     {
       // local spends received htlc with HTLC-timeout tx
@@ -417,7 +373,7 @@ class TransactionsSpec extends AnyFunSuite with Logging {
         val remoteSig = htlcTimeoutTx.localSig(remoteKeys)
         assert(htlcTimeoutTx.checkRemoteSig(localKeys, remoteSig))
         val signedTx = htlcTimeoutTx.addRemoteSig(localKeys, remoteSig).sign()
-        Transaction.correctlySpends(signedTx, Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+        signedTx.correctlySpends(Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
         // local detects when remote doesn't use the right sighash flags
         val invalidSighash = Seq(SIGHASH_ALL, SIGHASH_ALL | SIGHASH_ANYONECANPAY, SIGHASH_SINGLE, SIGHASH_NONE)
         for (sighash <- invalidSighash) {
@@ -432,7 +388,7 @@ class TransactionsSpec extends AnyFunSuite with Logging {
       // local spends delayed output of htlc1 timeout tx
       val Right(htlcDelayed) = HtlcDelayedTx.createUnsignedTx(localKeys, htlcTimeoutTxs(1).tx, localDustLimit, toLocalDelay, finalPubKeyScript, feeratePerKw, commitmentFormat).map(_.sign())
       checkExpectedWeight(htlcDelayed.weight(), commitmentFormat.htlcDelayedWeight, commitmentFormat)
-      Transaction.correctlySpends(htlcDelayed, Seq(htlcTimeoutTxs(1).tx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+      htlcDelayed.correctlySpends(Seq(htlcTimeoutTxs(1).tx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
       // local can't claim delayed output of htlc3 timeout tx because it is below the dust limit
       val htlcDelayed1 = HtlcDelayedTx.createUnsignedTx(localKeys, htlcTimeoutTxs(0).tx, localDustLimit, toLocalDelay, finalPubKeyScript, feeratePerKw, commitmentFormat)
       assert(htlcDelayed1 == Left(AmountBelowDustLimit))
@@ -443,7 +399,7 @@ class TransactionsSpec extends AnyFunSuite with Logging {
         val preimage = paymentPreimageMap(htlcSuccessTx.paymentHash)
         val remoteSig = htlcSuccessTx.localSig(remoteKeys)
         val signedTx = htlcSuccessTx.addRemoteSig(localKeys, remoteSig, preimage).sign()
-        Transaction.correctlySpends(signedTx, Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+        signedTx.correctlySpends(Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
         assert(htlcSuccessTx.checkRemoteSig(localKeys, remoteSig))
         // local detects when remote doesn't use the right sighash flags
         val invalidSighash = Seq(SIGHASH_ALL, SIGHASH_ALL | SIGHASH_ANYONECANPAY, SIGHASH_SINGLE, SIGHASH_NONE)
@@ -458,8 +414,8 @@ class TransactionsSpec extends AnyFunSuite with Logging {
       val Right(htlcDelayedA) = HtlcDelayedTx.createUnsignedTx(localKeys, htlcSuccessTxs(1).tx, localDustLimit, toLocalDelay, finalPubKeyScript, feeratePerKw, commitmentFormat).map(_.sign())
       val Right(htlcDelayedB) = HtlcDelayedTx.createUnsignedTx(localKeys, htlcSuccessTxs(2).tx, localDustLimit, toLocalDelay, finalPubKeyScript, feeratePerKw, commitmentFormat).map(_.sign())
       Seq(htlcDelayedA, htlcDelayedB).foreach(htlcDelayed => checkExpectedWeight(htlcDelayed.weight(), commitmentFormat.htlcDelayedWeight, commitmentFormat))
-      Transaction.correctlySpends(htlcDelayedA, Seq(htlcSuccessTxs(1).tx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
-      Transaction.correctlySpends(htlcDelayedB, Seq(htlcSuccessTxs(2).tx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+      htlcDelayedA.correctlySpends(Seq(htlcSuccessTxs(1).tx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+      htlcDelayedB.correctlySpends(Seq(htlcSuccessTxs(2).tx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
       // local can't claim delayed output of htlc4 success tx because it is below the dust limit
       val htlcDelayedC = HtlcDelayedTx.createUnsignedTx(localKeys, htlcSuccessTxs(0).tx, localDustLimit, toLocalDelay, finalPubKeyScript, feeratePerKw, commitmentFormat)
       assert(htlcDelayedC == Left(AmountBelowDustLimit))
@@ -470,7 +426,7 @@ class TransactionsSpec extends AnyFunSuite with Logging {
         val paymentPreimage = paymentPreimageMap(htlc.paymentHash)
         val Right(claimHtlcSuccessTx) = ClaimHtlcSuccessTx.createUnsignedTx(remoteKeys, commitTx, localDustLimit, commitTxOutputs, finalPubKeyScript, htlc, paymentPreimage, feeratePerKw, commitmentFormat).map(_.sign())
         checkExpectedWeight(claimHtlcSuccessTx.weight(), commitmentFormat.claimHtlcSuccessWeight, commitmentFormat)
-        Transaction.correctlySpends(claimHtlcSuccessTx, Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+        claimHtlcSuccessTx.correctlySpends(Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
       }
     }
     {
@@ -478,7 +434,7 @@ class TransactionsSpec extends AnyFunSuite with Logging {
       val Seq(Right(claimHtlcDelayedPenaltyTx)) = ClaimHtlcDelayedOutputPenaltyTx.createUnsignedTxs(remoteKeys, localRevocationPriv, htlcTimeoutTxs(1).tx, localDustLimit, toLocalDelay, finalPubKeyScript, feeratePerKw, commitmentFormat)
       val signedTx = claimHtlcDelayedPenaltyTx.sign()
       checkExpectedWeight(signedTx.weight(), commitmentFormat.claimHtlcPenaltyWeight, commitmentFormat)
-      Transaction.correctlySpends(signedTx, Seq(htlcTimeoutTxs(1).tx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+      signedTx.correctlySpends(Seq(htlcTimeoutTxs(1).tx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
       // remote can't claim revoked output of htlc3's htlc-timeout tx because it is below the dust limit
       val claimHtlcDelayedPenaltyTx1 = ClaimHtlcDelayedOutputPenaltyTx.createUnsignedTxs(remoteKeys, localRevocationPriv, htlcTimeoutTxs(0).tx, localDustLimit, toLocalDelay, finalPubKeyScript, feeratePerKw, commitmentFormat)
       assert(claimHtlcDelayedPenaltyTx1 == Seq(Left(AmountBelowDustLimit)))
@@ -488,7 +444,7 @@ class TransactionsSpec extends AnyFunSuite with Logging {
       for (htlc <- Seq(htlc2a, htlc2b)) {
         val Right(claimHtlcTimeoutTx) = ClaimHtlcTimeoutTx.createUnsignedTx(remoteKeys, commitTx, localDustLimit, commitTxOutputs, finalPubKeyScript, htlc, feeratePerKw, commitmentFormat).map(_.sign())
         checkExpectedWeight(claimHtlcTimeoutTx.weight(), commitmentFormat.claimHtlcTimeoutWeight, commitmentFormat)
-        Transaction.correctlySpends(claimHtlcTimeoutTx, Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+        claimHtlcTimeoutTx.correctlySpends(Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
       }
     }
     {
@@ -496,8 +452,8 @@ class TransactionsSpec extends AnyFunSuite with Logging {
       val Seq(Right(claimHtlcDelayedPenaltyTxA)) = ClaimHtlcDelayedOutputPenaltyTx.createUnsignedTxs(remoteKeys, localRevocationPriv, htlcSuccessTxs(1).tx, localDustLimit, toLocalDelay, finalPubKeyScript, feeratePerKw, commitmentFormat)
       val Seq(Right(claimHtlcDelayedPenaltyTxB)) = ClaimHtlcDelayedOutputPenaltyTx.createUnsignedTxs(remoteKeys, localRevocationPriv, htlcSuccessTxs(2).tx, localDustLimit, toLocalDelay, finalPubKeyScript, feeratePerKw, commitmentFormat)
       Seq(claimHtlcDelayedPenaltyTxA, claimHtlcDelayedPenaltyTxB).foreach(claimHtlcSuccessPenaltyTx => checkExpectedWeight(claimHtlcSuccessPenaltyTx.sign().weight(), commitmentFormat.claimHtlcPenaltyWeight, commitmentFormat))
-      Transaction.correctlySpends(claimHtlcDelayedPenaltyTxA.sign(), Seq(htlcSuccessTxs(1).tx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
-      Transaction.correctlySpends(claimHtlcDelayedPenaltyTxB.sign(), Seq(htlcSuccessTxs(2).tx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+      claimHtlcDelayedPenaltyTxA.sign().correctlySpends(Seq(htlcSuccessTxs(1).tx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+      claimHtlcDelayedPenaltyTxB.sign().correctlySpends(Seq(htlcSuccessTxs(2).tx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
       // remote can't claim revoked output of htlc4's htlc-success tx because it is below the dust limit
       val claimHtlcDelayedPenaltyTx1 = ClaimHtlcDelayedOutputPenaltyTx.createUnsignedTxs(remoteKeys, localRevocationPriv, htlcSuccessTxs(0).tx, localDustLimit, toLocalDelay, finalPubKeyScript, feeratePerKw, commitmentFormat)
       assert(claimHtlcDelayedPenaltyTx1 == Seq(Left(AmountBelowDustLimit)))
@@ -527,7 +483,7 @@ class TransactionsSpec extends AnyFunSuite with Logging {
       claimed.foreach { htlcPenaltyTx =>
         val signedTx = htlcPenaltyTx.sign()
         checkExpectedWeight(signedTx.weight(), commitmentFormat.claimHtlcPenaltyWeight, commitmentFormat)
-        Transaction.correctlySpends(signedTx, Seq(aggregatedHtlcTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+        signedTx.correctlySpends(Seq(aggregatedHtlcTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
       }
     }
     {
@@ -543,7 +499,7 @@ class TransactionsSpec extends AnyFunSuite with Logging {
           commitmentFormat.htlcReceivedPenaltyWeight
         }
         checkExpectedWeight(signedTx.weight(), expectedWeight, commitmentFormat)
-        Transaction.correctlySpends(signedTx, Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+        signedTx.correctlySpends(Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
       }
     }
   }

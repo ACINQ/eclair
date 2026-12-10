@@ -156,4 +156,27 @@ class OfferPaymentSpec extends ScalaTestWithActorTestKit(ConfigFactory.load("app
     assert(send.invoice == invoice)
     TypedProbe().expectTerminated(offerPayment)
   }
+
+  test("reject offer payment when total amount overflows") { f =>
+    import f._
+
+    val probe = TestProbe()
+    val merchantKey = randomKey()
+    val offer = Offer(Some(100_000_000_000L msat), Some("unlimited items"), merchantKey.publicKey, Features.empty, nodeParams.chainHash, additionalTlvs = Set(OfferTypes.OfferQuantityMax(0)))
+    // The total amount (100_000_000_000 * (2^53 + 2^52)) doesn't fit in a Long and wraps to a negative amount.
+    offerPayment ! PayOffer(probe.ref, offer, 1 msat, (1L << 53) + (1L << 52), SendPaymentConfig(None, connectDirectly = false, 1, routeParams, blocking = false))
+    probe.expectMsgType[OfferPayment.Failure]
+    postman.expectNoMessage(50 millis)
+  }
+
+  test("reject offer payment with zero quantity") { f =>
+    import f._
+
+    val probe = TestProbe()
+    val merchantKey = randomKey()
+    val offer = Offer(Some(1_000 msat), Some("multiple items"), merchantKey.publicKey, Features.empty, nodeParams.chainHash, additionalTlvs = Set(OfferTypes.OfferQuantityMax(10)))
+    offerPayment ! PayOffer(probe.ref, offer, 1 msat, 0, SendPaymentConfig(None, connectDirectly = false, 1, routeParams, blocking = false))
+    probe.expectMsgType[OfferPayment.Failure]
+    postman.expectNoMessage(50 millis)
+  }
 }

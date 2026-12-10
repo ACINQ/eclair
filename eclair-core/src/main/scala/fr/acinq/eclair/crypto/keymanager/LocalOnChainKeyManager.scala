@@ -71,7 +71,7 @@ class LocalOnChainKeyManager(override val walletName: String, seed: ByteVector, 
   // - to generate descriptors that can be imported into Bitcoin Core to create a watch-only wallet which can be used
   //   by Eclair to fund transactions (only Eclair will be able to sign wallet inputs)
   private val master = DeterministicWallet.generate(seed)
-  private val fingerprint = DeterministicWallet.fingerprint(master) & 0xFFFFFFFFL
+  private val fingerprint = master.fingerprint & 0xFFFFFFFFL
   private val fingerPrintHex = String.format("%8s", fingerprint.toHexString).replace(' ', '0')
 
   // Root BIP32 on-chain path: we use BIP84 (p2wpkh) paths: m/84h/{0h/1h}
@@ -80,7 +80,7 @@ class LocalOnChainKeyManager(override val walletName: String, seed: ByteVector, 
     case Block.LivenetGenesisBlock.hash => "84h/0h"
     case _ => throw new IllegalArgumentException(s"invalid chain hash $chainHash")
   }
-  private val rootKeyBIP84 = DeterministicWallet.derivePrivateKey(master, KeyPath(rootPathBIP84))
+  private val rootKeyBIP84 = master.derivePrivateKey(KeyPath(rootPathBIP84))
 
   // Root BIP32 on-chain path: we use BIP86 (p2tr) paths: m/86h/{0h/1h}
   private val rootPathBIP86 = chainHash match {
@@ -88,7 +88,7 @@ class LocalOnChainKeyManager(override val walletName: String, seed: ByteVector, 
     case Block.LivenetGenesisBlock.hash => "86h/0h"
     case _ => throw new IllegalArgumentException(s"invalid chain hash $chainHash")
   }
-  private val rootKeyBIP86 = DeterministicWallet.derivePrivateKey(master, KeyPath(rootPathBIP86))
+  private val rootKeyBIP86 = master.derivePrivateKey(KeyPath(rootPathBIP86))
 
   private def addressType(keyPath: KeyPath): AddressType = keyPath.path.headOption match {
     case Some(prefix) if prefix == hardened(86) => AddressType.P2tr
@@ -119,7 +119,7 @@ class LocalOnChainKeyManager(override val walletName: String, seed: ByteVector, 
         case _ => throw new IllegalArgumentException(s"invalid chain hash $chainHash")
       }
       // master pubkey for account 0 is m/86h/{0h/1h}/0h
-      val accountPub = DeterministicWallet.publicKey(DeterministicWallet.derivePrivateKey(rootKeyBIP86, hardened(account)))
+      val accountPub = rootKeyBIP86.derivePrivateKey(hardened(account)).extendedPublicKey
       DeterministicWallet.encode(accountPub, prefix)
     case AddressType.P2wpkh =>
       val prefix = chainHash match {
@@ -128,14 +128,14 @@ class LocalOnChainKeyManager(override val walletName: String, seed: ByteVector, 
         case _ => throw new IllegalArgumentException(s"invalid chain hash $chainHash")
       }
       // master pubkey for account 0 is m/84h/{0h/1h}/0h
-      val accountPub = DeterministicWallet.publicKey(DeterministicWallet.derivePrivateKey(rootKeyBIP84, hardened(account)))
+      val accountPub = rootKeyBIP84.derivePrivateKey(hardened(account)).extendedPublicKey
       DeterministicWallet.encode(accountPub, prefix)
   }
 
   override def derivePublicKey(keyPath: KeyPath): (Crypto.PublicKey, String) = {
     import fr.acinq.bitcoin.scalacompat.KotlinUtils._
     require(isOurKeyPath(keyPath, addressType(keyPath)), s"derivation path $keyPath is not part of our wallet: bitcoin core may be malicious")
-    val pub = DeterministicWallet.derivePrivateKey(master, keyPath).publicKey
+    val pub = master.derivePrivateKey(keyPath).publicKey
     val address = addressType(keyPath) match {
       case AddressType.P2tr => fr.acinq.bitcoin.Bitcoin.computeBIP86Address(pub, chainHash)
       case AddressType.P2wpkh => computeBIP84Address(pub, chainHash)
@@ -150,7 +150,7 @@ class LocalOnChainKeyManager(override val walletName: String, seed: ByteVector, 
     }
     val descriptorsBIP84 = {
       val keyPath = s"$rootPathBIP84/${account}h"
-      val accountPub = DeterministicWallet.publicKey(DeterministicWallet.derivePrivateKey(rootKeyBIP84, hardened(account)))
+      val accountPub = rootKeyBIP84.derivePrivateKey(hardened(account)).extendedPublicKey
       // descriptors for account 0 are:
       // 84h/{0h/1h}/0h/0/* for main addresses
       // 84h/{0h/1h}/0h/1/* for change addresses
@@ -163,7 +163,7 @@ class LocalOnChainKeyManager(override val walletName: String, seed: ByteVector, 
     }
     val descriptorsBIP86 = {
       val keyPath = s"$rootPathBIP86/${account}h"
-      val accountPub = DeterministicWallet.publicKey(DeterministicWallet.derivePrivateKey(rootKeyBIP86, hardened(account)))
+      val accountPub = rootKeyBIP86.derivePrivateKey(hardened(account)).extendedPublicKey
       // descriptors for account 0 are:
       // 86h/{0h/1h}/0h/0/* for main addresses
       // 86h/{0h/1h}/0h/1/* for change addresses

@@ -669,7 +669,7 @@ trait ChannelStateTestsBase extends Assertions with Eventually {
     }
     assert(commitTx.txid == closingState.commitments.latest.localCommit.txId)
     val commitInput = closingState.commitments.latest.commitInput(s.underlyingActor.channelKeys)
-    Transaction.correctlySpends(commitTx, Map(commitInput.outPoint -> commitInput.txOut), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    commitTx.correctlySpends(Map(commitInput.outPoint -> commitInput.txOut), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     val publishedAnchorTx = s2blockchain.expectReplaceableTxPublished[ClaimLocalAnchorTx].tx
     // if s has a main output in the commit tx (when it has a non-dust balance), it should be claimed
     val publishedMainTx_opt = localCommitPublished.localOutput_opt.map(_ => s2blockchain.expectFinalTxPublished("local-main-delayed").tx)
@@ -691,7 +691,7 @@ trait ChannelStateTestsBase extends Assertions with Eventually {
     }
     assert(publishedHtlcSuccessTxs.size == htlcSuccessCount)
     assert(publishedHtlcTimeoutTxs.size == htlcTimeoutCount)
-    (publishedHtlcSuccessTxs ++ publishedHtlcTimeoutTxs).foreach(htlcTx => Transaction.correctlySpends(htlcTx, commitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS))
+    (publishedHtlcSuccessTxs ++ publishedHtlcTimeoutTxs).foreach(htlcTx => htlcTx.correctlySpends(commitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS))
     // we're not claiming the outputs of htlc txs yet
     assert(localCommitPublished.htlcDelayedOutputs.isEmpty)
 
@@ -735,7 +735,7 @@ trait ChannelStateTestsBase extends Assertions with Eventually {
       case _: AnchorOutputsCommitmentFormat | _: SimpleTaprootChannelCommitmentFormat =>
         val publishedAnchorTx = s2blockchain.expectReplaceableTxPublished[ClaimRemoteAnchorTx].tx
         val publishedMainTx_opt = remoteCommitPublished.localOutput_opt.map(_ => s2blockchain.expectFinalTxPublished("remote-main").tx)
-        publishedMainTx_opt.foreach(tx => Transaction.correctlySpends(tx, rCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS))
+        publishedMainTx_opt.foreach(tx => tx.correctlySpends(rCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS))
         (publishedMainTx_opt, Some(publishedAnchorTx))
       case ZeroFeeCommitmentFormat =>
         val publishedMainTx = s2blockchain.expectReplaceableTxPublished[ClaimRemoteMainOutputTx].tx
@@ -759,7 +759,7 @@ trait ChannelStateTestsBase extends Assertions with Eventually {
       tx.sign()
     }
     assert(publishedHtlcTimeoutTxs.size == htlcTimeoutCount)
-    (publishedHtlcSuccessTxs ++ publishedHtlcTimeoutTxs).foreach(htlcTx => Transaction.correctlySpends(htlcTx, rCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS))
+    (publishedHtlcSuccessTxs ++ publishedHtlcTimeoutTxs).foreach(htlcTx => htlcTx.correctlySpends(rCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS))
 
     // we watch the confirmation of the commitment transaction
     s2blockchain.expectWatchTxConfirmed(rCommitTx.txid)

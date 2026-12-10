@@ -66,10 +66,10 @@ object WatcherSpec {
     )
     val signed = inputs.map(_._2).zipWithIndex.foldLeft(unsigned) {
       case (tx, (amount, i)) =>
-        val sig = Transaction.signInput(tx, i, Script.pay2pkh(pub), SIGHASH_ALL, amount, SigVersion.SIGVERSION_WITNESS_V0, priv)
+        val sig = tx.signInput(i, Script.pay2pkh(pub), SIGHASH_ALL, amount, SigVersion.SIGVERSION_WITNESS_V0, priv)
         tx.updateWitness(i, ScriptWitness(sig :: pub.value :: Nil))
     }
-    Transaction.correctlySpends(signed, txs, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    signed.correctlySpends(txs, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     signed
   }
 

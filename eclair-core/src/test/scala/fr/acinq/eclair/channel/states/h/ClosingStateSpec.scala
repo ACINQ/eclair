@@ -786,7 +786,7 @@ class ClosingStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     // We claim the htlc-delayed output now that the HTLC tx has been confirmed.
     val htlcDelayedTx = alice2blockchain.expectFinalTxPublished("htlc-delayed")
     assert(htlcDelayedTx.input == OutPoint(htlcTimeoutTx, 0))
-    Transaction.correctlySpends(htlcDelayedTx.tx, Seq(htlcTimeoutTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    htlcDelayedTx.tx.correctlySpends(Seq(htlcTimeoutTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectWatchOutputSpent(htlcDelayedTx.input)
     alice ! WatchOutputSpentTriggered(0 sat, htlcDelayedTx.tx)
     alice2blockchain.expectWatchTxConfirmed(htlcDelayedTx.tx.txid)
@@ -1034,7 +1034,7 @@ class ClosingStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     alice ! CMD_FULFILL_HTLC(htlc1.id, r1, None, None, commit = true)
     val htlcSuccess = alice2blockchain.expectReplaceableTxPublished[HtlcSuccessTx](ConfirmationTarget.Absolute(htlc1.cltvExpiry.blockHeight))
     assert(htlcSuccess.preimage == r1)
-    Transaction.correctlySpends(htlcSuccess.sign(), closingState.commitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    htlcSuccess.sign().correctlySpends(closingState.commitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectNoMessage(100 millis)
 
     // Alice receives a failure for the second HTLC from downstream; she can stop watching the corresponding HTLC output.
@@ -1169,12 +1169,12 @@ class ClosingStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     val htlcTimeoutDelayedTx = alice2blockchain.expectFinalTxPublished("htlc-delayed")
     assert(htlcTimeoutDelayedTx.input == OutPoint(htlcTimeoutTx, 0))
     alice2blockchain.expectWatchOutputSpent(htlcTimeoutDelayedTx.input)
-    Transaction.correctlySpends(htlcTimeoutDelayedTx.tx, Seq(htlcTimeoutTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    htlcTimeoutDelayedTx.tx.correctlySpends(Seq(htlcTimeoutTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice ! WatchTxConfirmedTriggered(BlockHeight(201), 0, htlcSuccess.tx)
     val htlcSuccessDelayedTx = alice2blockchain.expectFinalTxPublished("htlc-delayed")
     assert(htlcSuccessDelayedTx.input == OutPoint(htlcSuccess.tx, 0))
     alice2blockchain.expectWatchOutputSpent(htlcSuccessDelayedTx.input)
-    Transaction.correctlySpends(htlcSuccessDelayedTx.tx, Seq(htlcSuccess.tx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    htlcSuccessDelayedTx.tx.correctlySpends(Seq(htlcSuccess.tx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
 
     // We simulate a node restart after a feerate increase.
     val beforeRestart = alice.stateData.asInstanceOf[DATA_CLOSING]
@@ -1259,7 +1259,7 @@ class ClosingStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     val htlcSuccessAlice = closingTxsAlice.htlcSuccessTxs.head
     alice ! WatchTxConfirmedTriggered(BlockHeight(750_005), 0, htlcSuccessAlice)
     val htlcDelayed1 = alice2blockchain.expectFinalTxPublished("htlc-delayed")
-    Transaction.correctlySpends(htlcDelayed1.tx, Seq(htlcSuccessAlice), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    htlcDelayed1.tx.correctlySpends(Seq(htlcSuccessAlice), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectWatchOutputSpent(htlcDelayed1.input)
     alice2blockchain.expectNoMessage(100 millis)
     bob ! WatchTxConfirmedTriggered(BlockHeight(750_005), 0, htlcSuccessAlice)
@@ -1616,7 +1616,7 @@ class ClosingStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     alice ! CMD_FULFILL_HTLC(htlc1.id, r1, None, None, commit = true)
     val htlcSuccess = alice2blockchain.expectReplaceableTxPublished[ClaimHtlcSuccessTx](ConfirmationTarget.Absolute(htlc1.cltvExpiry.blockHeight))
     assert(htlcSuccess.preimage == r1)
-    Transaction.correctlySpends(htlcSuccess.sign(), bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    htlcSuccess.sign().correctlySpends(bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectNoMessage(100 millis)
 
     // Bob's commitment confirms: the third htlc was not included in the commit tx published on-chain, so we can consider it failed.
@@ -1802,7 +1802,7 @@ class ClosingStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     alice ! CMD_FULFILL_HTLC(htlc1.id, r1, None, None, commit = true)
     val htlcSuccess = alice2blockchain.expectReplaceableTxPublished[ClaimHtlcSuccessTx](ConfirmationTarget.Absolute(htlc1.cltvExpiry.blockHeight))
     assert(htlcSuccess.preimage == r1)
-    Transaction.correctlySpends(htlcSuccess.sign(), bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    htlcSuccess.sign().correctlySpends(bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectNoMessage(100 millis)
 
     // Bob's commitment and Alice's main transaction confirm.
@@ -1907,7 +1907,7 @@ class ClosingStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     val bobCommitTx = testFutureRemoteCommitTxConfirmed(f, ZeroFeeHtlcTxAnchorOutputsCommitmentFormat)
     // alice is able to claim its main output
     val mainTx = alice2blockchain.expectFinalTxPublished("remote-main")
-    Transaction.correctlySpends(mainTx.tx, bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    mainTx.tx.correctlySpends(bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectWatchTxConfirmed(bobCommitTx.txid)
     alice2blockchain.expectWatchOutputSpent(mainTx.input)
     alice2blockchain.expectNoMessage(100 millis) // alice ignores the htlc-timeout
@@ -1924,7 +1924,7 @@ class ClosingStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     val bobCommitTx = testFutureRemoteCommitTxConfirmed(f, ZeroFeeHtlcTxSimpleTaprootChannelCommitmentFormat)
     // alice is able to claim its main output
     val mainTx = alice2blockchain.expectFinalTxPublished("remote-main")
-    Transaction.correctlySpends(mainTx.tx, bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    mainTx.tx.correctlySpends(bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectWatchTxConfirmed(bobCommitTx.txid)
     alice2blockchain.expectWatchOutputSpent(mainTx.input)
     alice2blockchain.expectNoMessage(100 millis) // alice ignores the htlc-timeout
@@ -2041,10 +2041,10 @@ class ClosingStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     // alice publishes the penalty txs
     val mainTx = alice2blockchain.expectFinalTxPublished("remote-main")
     val mainPenaltyTx = alice2blockchain.expectFinalTxPublished("main-penalty")
-    Transaction.correctlySpends(mainPenaltyTx.tx, bobRevokedTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    mainPenaltyTx.tx.correctlySpends(bobRevokedTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     val htlcPenaltyTxs = (0 until 2).map(_ => alice2blockchain.expectFinalTxPublished("htlc-penalty"))
     assert(htlcPenaltyTxs.map(_.input).toSet == rvk.htlcOutputs)
-    htlcPenaltyTxs.foreach(penaltyTx => Transaction.correctlySpends(penaltyTx.tx, bobRevokedTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS))
+    htlcPenaltyTxs.foreach(penaltyTx => penaltyTx.tx.correctlySpends(bobRevokedTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS))
 
     // alice spends all outpoints of the revoked tx, except her main output when it goes directly to our wallet
     val spentOutpoints = Seq(mainTx.input, mainPenaltyTx.input) ++ htlcPenaltyTxs.map(_.input)
@@ -2114,7 +2114,7 @@ class ClosingStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
       val mainTx = alice2blockchain.expectFinalTxPublished("remote-main")
       val mainPenalty = alice2blockchain.expectFinalTxPublished("main-penalty")
       val htlcPenaltyTxs = (1 to htlcCount).map(_ => alice2blockchain.expectFinalTxPublished("htlc-penalty"))
-      (mainTx.tx +: mainPenalty.tx +: htlcPenaltyTxs.map(_.tx)).foreach(tx => Transaction.correctlySpends(tx, revokedTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS))
+      (mainTx.tx +: mainPenalty.tx +: htlcPenaltyTxs.map(_.tx)).foreach(tx => tx.correctlySpends(revokedTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS))
       alice2blockchain.expectWatchTxConfirmed(revokedTx.txid)
       alice2blockchain.expectWatchOutputsSpent(mainTx.input +: mainPenalty.input +: htlcPenaltyTxs.map(_.input))
       alice2blockchain.expectNoMessage(100 millis)
@@ -2232,7 +2232,7 @@ class ClosingStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     alice ! WatchTxConfirmedTriggered(BlockHeight(115), 0, bobHtlcTimeoutTx.tx)
     awaitCond(alice.stateData.asInstanceOf[DATA_CLOSING].revokedCommitPublished.head.htlcDelayedOutputs.size == 1)
     val htlcTimeoutDelayedPenalty = alice2blockchain.expectFinalTxPublished("htlc-delayed-penalty")
-    Transaction.correctlySpends(htlcTimeoutDelayedPenalty.tx, bobHtlcTimeoutTx.tx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    htlcTimeoutDelayedPenalty.tx.correctlySpends(bobHtlcTimeoutTx.tx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectWatchOutputSpent(htlcTimeoutDelayedPenalty.input)
     alice2blockchain.expectNoMessage(100 millis)
 
@@ -2240,7 +2240,7 @@ class ClosingStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     alice ! WatchTxConfirmedTriggered(BlockHeight(115), 1, bobHtlcSuccessTx2)
     awaitCond(alice.stateData.asInstanceOf[DATA_CLOSING].revokedCommitPublished.head.htlcDelayedOutputs.size == 2)
     val htlcSuccessDelayedPenalty = alice2blockchain.expectFinalTxPublished("htlc-delayed-penalty")
-    Transaction.correctlySpends(htlcSuccessDelayedPenalty.tx, bobHtlcSuccessTx2 :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    htlcSuccessDelayedPenalty.tx.correctlySpends(bobHtlcSuccessTx2 :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectWatchOutputSpent(htlcSuccessDelayedPenalty.input)
     alice2blockchain.expectNoMessage(100 millis)
 
@@ -2330,7 +2330,7 @@ class ClosingStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     val spentOutpoints = Seq(OutPoint(bobHtlcTx, 1), OutPoint(bobHtlcTx, 2), OutPoint(bobHtlcTx, 3), OutPoint(bobHtlcTx, 4))
     assert(htlcDelayedPenalty.map(_.input).toSet == spentOutpoints.toSet)
     assert(alice.stateData.asInstanceOf[DATA_CLOSING].revokedCommitPublished.head.htlcDelayedOutputs == spentOutpoints.toSet)
-    htlcDelayedPenalty.foreach(penalty => Transaction.correctlySpends(penalty.tx, bobHtlcTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS))
+    htlcDelayedPenalty.foreach(penalty => penalty.tx.correctlySpends(bobHtlcTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS))
     alice2blockchain.expectWatchOutputsSpent(spentOutpoints)
     alice2blockchain.expectNoMessage(100 millis)
   }
@@ -2409,7 +2409,7 @@ class ClosingStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
       alice ! WatchTxConfirmedTriggered(BlockHeight(700_004), 7, bobHtlcTx)
       val htlcDelayedPenalty = (1 to 2).map(_ => alice2blockchain.expectFinalTxPublished("htlc-delayed-penalty"))
       alice2blockchain.expectWatchOutputsSpent(htlcDelayedPenalty.map(_.input))
-      htlcDelayedPenalty.foreach(penalty => Transaction.correctlySpends(penalty.tx, bobHtlcTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS))
+      htlcDelayedPenalty.foreach(penalty => penalty.tx.correctlySpends(bobHtlcTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS))
       htlcDelayedPenalty
     })
     assert(htlcDelayedPenalty.map(_.input).toSet == Set(OutPoint(bobHtlcTx1, 1), OutPoint(bobHtlcTx1, 3), OutPoint(bobHtlcTx2, 0), OutPoint(bobHtlcTx2, 1)))
@@ -2427,19 +2427,19 @@ class ClosingStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     val mainTx2 = alice2blockchain.expectFinalTxPublished("remote-main")
     assert(mainTx2.input == mainTx.input)
     assert(mainTx2.tx.txOut.head.amount < mainTx.tx.txOut.head.amount)
-    Transaction.correctlySpends(mainTx2.tx, Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    mainTx2.tx.correctlySpends(Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     val mainPenalty2 = alice2blockchain.expectFinalTxPublished("main-penalty")
     assert(mainPenalty2.input == mainPenalty.input)
     assert(mainPenalty2.tx.txOut.head.amount < mainPenalty.tx.txOut.head.amount)
-    Transaction.correctlySpends(mainPenalty2.tx, Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    mainPenalty2.tx.correctlySpends(Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectWatchOutputsSpent(Seq(mainTx2.input, mainPenalty2.input))
     val htlcDelayedPenalty2 = (1 to 4).map(_ => alice2blockchain.expectFinalTxPublished("htlc-delayed-penalty"))
     alice2blockchain.expectWatchOutputsSpent(htlcDelayedPenalty2.map(_.input))
     assert(htlcDelayedPenalty2.map(_.input).toSet == htlcDelayedPenalty.map(_.input).toSet)
     assert(htlcDelayedPenalty2.map(_.tx.txOut.head.amount).sum < htlcDelayedPenalty.map(_.tx.txOut.head.amount).sum)
     htlcDelayedPenalty2.foreach {
-      case txInfo if txInfo.input.txid == bobHtlcTx1.txid => Transaction.correctlySpends(txInfo.tx, Seq(bobHtlcTx1), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
-      case txInfo => Transaction.correctlySpends(txInfo.tx, Seq(bobHtlcTx2), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+      case txInfo if txInfo.input.txid == bobHtlcTx1.txid => txInfo.tx.correctlySpends(Seq(bobHtlcTx1), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+      case txInfo => txInfo.tx.correctlySpends(Seq(bobHtlcTx2), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     }
 
     // The remaining transactions confirm.

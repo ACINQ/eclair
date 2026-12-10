@@ -822,6 +822,21 @@ class Channel(val nodeParams: NodeParams, val channelKeys: ChannelKeys, val wall
           cancelTimer(RevocationTimeout.toString)
           remoteNextCommitNonces = revocation.nextCommitNonces
           log.debug("received a new rev, spec:\n{}", commitments1.latest.specs2String)
+          // We decide what our next state is (and store their revocation) before relaying anything: otherwise, if something
+          // went wrong after relaying HTLC failures, we would not store their revocation and they could publish a revoked
+          // commitment containing HTLCs that we have already failed upstream, without us being able to punish them.
+          val nextState = if (d.remoteShutdown.isDefined && !commitments1.changes.localHasUnsignedOutgoingHtlcs) {
+            // we were waiting for our pending htlcs to be signed before replying with our local shutdown
+            val finalScriptPubKey = getOrGenerateFinalScriptPubKey(d)
+            val localShutdown = createShutdown(d.commitments, finalScriptPubKey)
+            // this should always be defined, we provide a fallback for backward compat with older channels
+            val closeStatus = d.closeStatus_opt.getOrElse(CloseStatus.NonInitiator(None))
+            // note: it means that we had pending htlcs to sign, therefore we go to SHUTDOWN, not to NEGOTIATING
+            require(commitments1.latest.remoteCommit.spec.htlcs.nonEmpty, "we must have just signed new htlcs, otherwise we would have sent our Shutdown earlier")
+            goto(SHUTDOWN) using DATA_SHUTDOWN(commitments1, localShutdown, d.remoteShutdown.get, closeStatus) storing() sending localShutdown
+          } else {
+            stay() using d.copy(commitments = commitments1) storing()
+          }
           actions.foreach {
             case PostRevocationAction.RelayHtlc(add) =>
               log.debug("forwarding incoming htlc {} to relayer", add)
@@ -838,18 +853,7 @@ class Channel(val nodeParams: NodeParams, val channelKeys: ChannelKeys, val wall
           if (commitments1.changes.localHasChanges) {
             self ! CMD_SIGN()
           }
-          if (d.remoteShutdown.isDefined && !commitments1.changes.localHasUnsignedOutgoingHtlcs) {
-            // we were waiting for our pending htlcs to be signed before replying with our local shutdown
-            val finalScriptPubKey = getOrGenerateFinalScriptPubKey(d)
-            val localShutdown = createShutdown(d.commitments, finalScriptPubKey)
-            // this should always be defined, we provide a fallback for backward compat with older channels
-            val closeStatus = d.closeStatus_opt.getOrElse(CloseStatus.NonInitiator(None))
-            // note: it means that we had pending htlcs to sign, therefore we go to SHUTDOWN, not to NEGOTIATING
-            require(commitments1.latest.remoteCommit.spec.htlcs.nonEmpty, "we must have just signed new htlcs, otherwise we would have sent our Shutdown earlier")
-            goto(SHUTDOWN) using DATA_SHUTDOWN(commitments1, localShutdown, d.remoteShutdown.get, closeStatus) storing() sending localShutdown
-          } else {
-            stay() using d.copy(commitments = commitments1) storing()
-          }
+          nextState
         case Left(cause) => handleLocalError(cause, d, Some(revocation))
       }
 
@@ -1930,6 +1934,12 @@ class Channel(val nodeParams: NodeParams, val channelKeys: ChannelKeys, val wall
         }
       }
 
+    case Event(c: ClosingSigned, d: DATA_NEGOTIATING) if c.feeSatoshis > d.commitments.latest.capacity =>
+      // The closing fee cannot exceed the channel capacity. We must reject such values before going further, otherwise
+      // our fee computations (see MutualClose.nextClosingFee) may overflow and we would sign and store a negative fee.
+      log.warning("their closing fee is greater than the channel capacity: {} > {}", c.feeSatoshis, d.commitments.latest.capacity)
+      stay() sending Warning(d.channelId, s"closing fee must not exceed ${d.commitments.latest.capacity}")
+
     case Event(c: ClosingSigned, d: DATA_NEGOTIATING) =>
       val (remoteClosingFee, remoteSig) = (c.feeSatoshis, c.signature)
       MutualClose.checkClosingSignature(channelKeys, d.commitments.latest, d.localShutdown.scriptPubKey, d.remoteShutdown.scriptPubKey, remoteClosingFee, remoteSig) match {
@@ -2109,21 +2119,29 @@ class Channel(val nodeParams: NodeParams, val channelKeys: ChannelKeys, val wall
       // Note that if we sent two closing_complete in a row, without waiting for their closing_sig for the first one,
       // this will fail because we only care about our latest closing_complete. This is fine, we should receive their
       // closing_sig for the last closing_complete afterwards.
-      MutualClose.receiveSimpleClosingSig(channelKeys, d.commitments.latest, d.proposedClosingTxs.last, closingSig, localClosingComplete_opt, remoteCloseeNonce_opt) match {
-        case Left(f) =>
-          log.warning("invalid closing_sig: {}", f.getMessage)
-          remoteCloseeNonce_opt = closingSig.nextCloseeNonce_opt
-          stay() sending Warning(d.channelId, f.getMessage)
-        case Right(signedClosingTx) =>
-          log.debug("received signatures for local mutual close transaction: {}", signedClosingTx.tx)
-          val d1 = if (!d.publishedClosingTxs.exists(_.tx.txid == signedClosingTx.tx.txid)) {
-            d.copy(publishedClosingTxs = d.publishedClosingTxs :+ signedClosingTx)
-          } else {
-            // Since we're using a list and not a set, we explicitly avoid storing duplicate transactions.
-            d
+      d.proposedClosingTxs.lastOption match {
+        case None =>
+          // We haven't sent closing_complete (e.g. because we have nothing at stake or they didn't send their closing nonce):
+          // there is nothing they can sign.
+          log.warning("ignoring closing_sig: we haven't sent closing_complete")
+          stay() sending Warning(d.channelId, "unexpected closing_sig")
+        case Some(closingTxs) =>
+          MutualClose.receiveSimpleClosingSig(channelKeys, d.commitments.latest, closingTxs, closingSig, localClosingComplete_opt, remoteCloseeNonce_opt) match {
+            case Left(f) =>
+              log.warning("invalid closing_sig: {}", f.getMessage)
+              remoteCloseeNonce_opt = closingSig.nextCloseeNonce_opt
+              stay() sending Warning(d.channelId, f.getMessage)
+            case Right(signedClosingTx) =>
+              log.debug("received signatures for local mutual close transaction: {}", signedClosingTx.tx)
+              val d1 = if (!d.publishedClosingTxs.exists(_.tx.txid == signedClosingTx.tx.txid)) {
+                d.copy(publishedClosingTxs = d.publishedClosingTxs :+ signedClosingTx)
+              } else {
+                // Since we're using a list and not a set, we explicitly avoid storing duplicate transactions.
+                d
+              }
+              remoteCloseeNonce_opt = closingSig.nextCloseeNonce_opt
+              stay() using d1 storing() calling doPublish(signedClosingTx, localPaysClosingFees = true)
           }
-          remoteCloseeNonce_opt = closingSig.nextCloseeNonce_opt
-          stay() using d1 storing() calling doPublish(signedClosingTx, localPaysClosingFees = true)
       }
 
     case Event(_: AnnouncementSignatures, _: DATA_NEGOTIATING_SIMPLE) =>
@@ -3043,7 +3061,15 @@ class Channel(val nodeParams: NodeParams, val channelKeys: ChannelKeys, val wall
                 startSingleTimer(QuiescenceTimeout.toString, QuiescenceTimeout(peer), nodeParams.channelConf.quiescenceTimeout)
               }
 
-              goto(NORMAL) using d.copy(commitments = commitments1, spliceStatus = spliceStatus1, localShutdown = shutdown_opt) sending sendQueue
+              // If our peer sent shutdown while we had unsigned outgoing htlcs, we were waiting for those htlcs to be signed
+              // before sending our own shutdown. But we've discarded them on reconnection, and our peer must retransmit
+              // their shutdown: we forget it until then, as if we had never received it. Otherwise we would wait for htlcs
+              // that will never be signed, which breaks our assumptions when receiving their next revocation.
+              val (remoteShutdown1, closeStatus1) = d.localShutdown match {
+                case Some(_) => (d.remoteShutdown, d.closeStatus_opt)
+                case None => (None, None)
+              }
+              goto(NORMAL) using d.copy(commitments = commitments1, spliceStatus = spliceStatus1, localShutdown = shutdown_opt, remoteShutdown = remoteShutdown1, closeStatus_opt = closeStatus1) sending sendQueue
           }
       }
 
@@ -3537,7 +3563,11 @@ class Channel(val nodeParams: NodeParams, val channelKeys: ChannelKeys, val wall
     val networkFeeratePerKw = nodeParams.onChainFeeConf.getCommitmentFeerate(nodeParams.currentBitcoinCoreFeerates, remoteNodeId, d.commitments.latest.commitmentFormat)
     val currentFeeratePerKw = commitments.localCommit.spec.commitTxFeerate
     val shouldUpdateFee = d.commitments.localChannelParams.paysCommitTxFees && nodeParams.onChainFeeConf.shouldUpdateFee(currentFeeratePerKw, networkFeeratePerKw, d.commitments.latest.commitmentFormat)
-    if (shouldUpdateFee) {
+    // We limit the number of update_fee that our peer hasn't signed yet: otherwise, if our peer revokes our commitments
+    // but never signs our updates, our localChanges.acked would keep growing. We allow a few of them in case our peer
+    // is slow to sign.
+    val pendingUpdateFee = d.commitments.changes.localChanges.all.count(_.isInstanceOf[UpdateFee])
+    if (shouldUpdateFee && pendingUpdateFee < 3) {
       self ! CMD_UPDATE_FEE(networkFeeratePerKw, commit = true)
     }
     stay()

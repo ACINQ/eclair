@@ -41,7 +41,7 @@ object LocalNodeKeyManager {
 case class LocalNodeKeyManager(seed: ByteVector, chainHash: BlockHash) extends NodeKeyManager {
   private val master = DeterministicWallet.generate(seed)
 
-  override val nodeKey: ExtendedPrivateKey = DeterministicWallet.derivePrivateKey(master, LocalNodeKeyManager.keyBasePath(chainHash))
+  override val nodeKey: ExtendedPrivateKey = master.derivePrivateKey(LocalNodeKeyManager.keyBasePath(chainHash))
   override val nodeId: PublicKey = nodeKey.publicKey
 
   override def signDigest(digest: ByteVector32, privateKey: PrivateKey = nodeKey.privateKey): (ByteVector64, Int) = {
