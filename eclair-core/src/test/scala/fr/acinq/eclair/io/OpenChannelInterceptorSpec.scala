@@ -178,6 +178,13 @@ class OpenChannelInterceptorSpec extends ScalaTestWithActorTestKit(ConfigFactory
     assert(peer.expectMessageType[OutgoingMessage].msg.asInstanceOf[Error].toAscii.contains("public taproot channels aren't supported yet"))
     eventListener.expectMessageType[ChannelAborted]
 
+    // This is also true for the taproot channel type used by mobile wallets.
+    val openPhoenix = createOpenChannelMessage(ChannelTypes.SimpleTaprootChannelsPhoenix).copy(channelFlags = ChannelFlags(announceChannel = true))
+    val phoenixFeatures = defaultFeatures.add(Features.SimpleTaprootChannelsPhoenix, FeatureSupport.Optional).add(Features.PhoenixZeroReserve, FeatureSupport.Optional)
+    openChannelInterceptor ! OpenChannelNonInitiator(remoteNodeId, Left(openPhoenix), phoenixFeatures, phoenixFeatures, peerConnection.ref, remoteAddress)
+    assert(peer.expectMessageType[OutgoingMessage].msg.asInstanceOf[Error].toAscii.contains("public taproot channels aren't supported yet"))
+    eventListener.expectMessageType[ChannelAborted]
+
     // We make sure that we don't try to open public taproot channels.
     val probe = TestProbe[Any]()
     val openChannelInitiator = Peer.OpenChannel(remoteNodeId, 500_000 sat, Some(ChannelTypes.SimpleTaprootChannel()), None, None, None, None, Some(ChannelFlags(announceChannel = true)), None)
