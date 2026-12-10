@@ -1160,6 +1160,15 @@ case class Commitments(channelParams: ChannelParams,
       case _: CommitSig if active.size > 1 => return Left(CommitSigCountMismatch(channelId, active.size, 1))
       case commitSig: CommitSig => Seq(commitSig)
     }
+    // While our peer doesn't revoke their previous commitment, we cannot sign theirs, so the updates we acknowledge
+    // accumulate in our remoteChanges.acked. Most of these updates are bounded by the HTLCs in the commitment, but
+    // update_fee isn't: our peer could make this list grow indefinitely by repeatedly sending update_fee and commit_sig.
+    // An honest peer revokes as soon as it receives our commit_sig, so it shouldn't send more than a few commit_sig.
+    remoteNextCommitInfo match {
+      case Left(waitForRev) if localCommitIndex + 1 - waitForRev.sentAfterLocalCommitIndex > 10 =>
+        return Left(TooManyCommitSigsBeforeRevocation(channelId, localCommitIndex + 1 - waitForRev.sentAfterLocalCommitIndex))
+      case _ => ()
+    }
     val commitKeys = LocalCommitmentKeys(channelParams, channelKeys, localCommitIndex + 1)
     val active1 = active.zipWithIndex.map { case (commitment, idx) =>
       // If the funding_txid isn't provided, we assume that signatures are sent in order (most recent first).

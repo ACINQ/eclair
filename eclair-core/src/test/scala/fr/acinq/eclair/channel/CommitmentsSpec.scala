@@ -428,6 +428,40 @@ class CommitmentsSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with 
     val Left(_: InsufficientFunds) = c2.sendAdd(cmdAdd1, f.currentBlockHeight, TestConstants.Alice.nodeParams.channelConf, feeConfNoMismatch)
   }
 
+  test("reject commit_sig when waiting for revocation for too long") { f =>
+    import f._
+
+    val maxDustExposure = 500000 sat
+    val ac0 = alice.stateData.asInstanceOf[DATA_NORMAL].commitments
+    val bc0 = bob.stateData.asInstanceOf[DATA_NORMAL].commitments
+
+    // Bob signs a new commitment for Alice, but Alice never revokes her previous commitment: Bob cannot sign again, so
+    // the fee updates he acknowledges accumulate.
+    val (_, cmdAdd) = makeCmdAdd(10_000_000 msat, alice.underlyingActor.nodeParams.nodeId, currentBlockHeight)
+    val Right((bc1, _)) = bc0.sendAdd(cmdAdd, currentBlockHeight, bob.underlyingActor.nodeParams.channelConf, bob.underlyingActor.nodeParams.onChainFeeConf)
+    val Right((bc2, _)) = bc1.sendCommit(bob.underlyingActor.channelKeys, Map.empty)
+    assert(bc2.remoteNextCommitInfo.isLeft)
+
+    // Alice keeps updating the feerate and signing Bob's commitment.
+    def updateFee(ac: Commitments, bc: Commitments, feerate: FeeratePerKw): (Commitments, Commitments, CommitSigs) = {
+      val Right((ac1, fee)) = ac.sendFee(CMD_UPDATE_FEE(feerate), feeConfNoMismatch)
+      val Right(bc1) = bc.receiveFee(fee, FeeratesPerKw.single(feerate), feeConfNoMismatch)
+      val Right((ac2, commitSig)) = ac1.sendCommit(alice.underlyingActor.channelKeys, Map.empty)
+      (ac2, bc1, commitSig)
+    }
+
+    val (ac10, bc10) = (1 to 10).foldLeft((ac0, bc2)) {
+      case ((ac, bc), i) =>
+        val (ac1, bc1, commitSig) = updateFee(ac, bc, FeeratePerKw((3000 + 100 * i).sat))
+        val Right((bc2, revocation)) = bc1.receiveCommit(commitSig, bob.underlyingActor.channelKeys)
+        val Right((ac2, _)) = ac1.receiveRevocation(revocation, maxDustExposure)
+        (ac2, bc2)
+    }
+    assert(bc10.changes.remoteChanges.acked.count(_.isInstanceOf[UpdateFee]) == 10)
+    val (_, bc11, commitSig) = updateFee(ac10, bc10, FeeratePerKw(5000 sat))
+    assert(bc11.receiveCommit(commitSig, bob.underlyingActor.channelKeys) == Left(TooManyCommitSigsBeforeRevocation(channelId(bob), 11)))
+  }
+
   test("can send availableForSend") { f =>
     for (isInitiator <- Seq(true, false)) {
       val c = CommitmentsSpec.makeCommitments(702000000 msat, 52000000 msat, FeeratePerKw(2679 sat), 546 sat, isInitiator)
