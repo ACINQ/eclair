@@ -1929,6 +1929,12 @@ class Channel(val nodeParams: NodeParams, val channelKeys: ChannelKeys, val wall
         }
       }
 
+    case Event(c: ClosingSigned, d: DATA_NEGOTIATING) if c.feeSatoshis > d.commitments.latest.capacity =>
+      // The closing fee cannot exceed the channel capacity. We must reject such values before going further, otherwise
+      // our fee computations (see MutualClose.nextClosingFee) may overflow and we would sign and store a negative fee.
+      log.warning("their closing fee is greater than the channel capacity: {} > {}", c.feeSatoshis, d.commitments.latest.capacity)
+      stay() sending Warning(d.channelId, s"closing fee must not exceed ${d.commitments.latest.capacity}")
+
     case Event(c: ClosingSigned, d: DATA_NEGOTIATING) =>
       val (remoteClosingFee, remoteSig) = (c.feeSatoshis, c.signature)
       MutualClose.checkClosingSignature(channelKeys, d.commitments.latest, d.localShutdown.scriptPubKey, d.remoteShutdown.scriptPubKey, remoteClosingFee, remoteSig) match {
