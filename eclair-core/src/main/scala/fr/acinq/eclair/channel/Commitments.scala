@@ -21,6 +21,8 @@ import fr.acinq.eclair.wire.protocol._
 import fr.acinq.eclair.{BlockHeight, CltvExpiry, CltvExpiryDelta, Feature, Features, MilliSatoshi, MilliSatoshiLong, NodeParams, RealShortChannelId, UInt64, payment}
 import scodec.bits.ByteVector
 
+import scala.util.Try
+
 /** Static channel parameters shared by all commitments. */
 case class ChannelParams(channelId: ByteVector32,
                          channelConfig: ChannelConfig,
@@ -1195,9 +1197,13 @@ case class Commitments(channelParams: ChannelParams,
 
   def receiveRevocation(revocation: RevokeAndAck, maxDustExposure: Satoshi): Either[ChannelException, (Commitments, Seq[PostRevocationAction])] = {
     // we receive a revocation because we just sent them a sig for their next commit tx
+    // Our peer chooses its per-commitment secrets: a secret may match the per-commitment point they sent us but not be
+    // derived from their previous secrets, in which case it cannot be added to our shachain.
+    val remotePerCommitmentSecrets1_opt = Try(remotePerCommitmentSecrets.addHash(revocation.perCommitmentSecret.value, 0xFFFFFFFFFFFFL - remoteCommitIndex)).toOption
     remoteNextCommitInfo match {
       case Right(_) => Left(UnexpectedRevocation(channelId))
       case Left(_) if revocation.perCommitmentSecret.publicKey != active.head.remoteCommit.remotePerCommitmentPoint => Left(InvalidRevocation(channelId))
+      case Left(_) if remotePerCommitmentSecrets1_opt.isEmpty => Left(InvalidRevocation(channelId))
       case Left(_) if active.exists(c => c.commitmentFormat.isInstanceOf[TaprootCommitmentFormat] && !revocation.nextCommitNonces.contains(c.fundingTxId)) =>
         val missingNonce = active.find(c => c.commitmentFormat.isInstanceOf[TaprootCommitmentFormat] && !revocation.nextCommitNonces.contains(c.fundingTxId)).get
         Left(MissingCommitNonce(channelId, missingNonce.fundingTxId, remoteCommitIndex + 1))
@@ -1277,7 +1283,7 @@ case class Commitments(channelParams: ChannelParams,
           ),
           active = active1,
           remoteNextCommitInfo = Right(revocation.nextPerCommitmentPoint),
-          remotePerCommitmentSecrets = remotePerCommitmentSecrets.addHash(revocation.perCommitmentSecret.value, 0xFFFFFFFFFFFFL - remoteCommitIndex),
+          remotePerCommitmentSecrets = remotePerCommitmentSecrets1_opt.get,
           originChannels = originChannels1,
         )
         Right(commitments1, actions)
