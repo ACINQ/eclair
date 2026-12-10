@@ -135,7 +135,7 @@ private class OpenChannelInterceptor(peer: ActorRef[Any],
 
   private def sanityCheckNonInitiator(request: OpenChannelNonInitiator): Behavior[Command] = {
     ChannelTypes.areCompatible(request.temporaryChannelId, request.localFeatures, request.channelType_opt) match {
-      case Right(_: ChannelTypes.SimpleTaprootChannel) if request.channelFlags.announceChannel =>
+      case Right(_: ChannelTypes.SimpleTaprootChannel | ChannelTypes.SimpleTaprootChannelsPhoenix) if request.channelFlags.announceChannel =>
         context.log.warn("ignoring remote channel open: public taproot channels aren't supported yet")
         sendFailure("public taproot channels aren't supported yet: announce_channel must be set to false", request)
         waitForRequest()
