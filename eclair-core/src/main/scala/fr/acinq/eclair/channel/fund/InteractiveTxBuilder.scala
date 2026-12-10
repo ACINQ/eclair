@@ -1231,7 +1231,13 @@ object InteractiveTxSigningSession {
         case Right(signedTx) => signedTx.txIn(spliceTx.inputIndex).witness
       }
     })
-    val txWithSigs = FullySignedSharedTransaction(partiallySignedTx.tx, partiallySignedTx.localSigs, remoteSigs, sharedSigs_opt)
+    // Their signatures are untrusted: we must not throw if we cannot use them to build the signed transaction.
+    val txWithSigs = Try(FullySignedSharedTransaction(partiallySignedTx.tx, partiallySignedTx.localSigs, remoteSigs, sharedSigs_opt)) match {
+      case Success(fullySignedTx) => fullySignedTx
+      case Failure(f) =>
+        log.info("invalid tx_signatures: {}", f.getMessage)
+        return Left(InvalidFundingSignature(fundingParams.channelId, Some(partiallySignedTx.txId)))
+    }
     if (remoteSigs.txId != txWithSigs.signedTx.txid) {
       log.info("invalid tx_signatures: txId mismatch (expected={}, got={})", txWithSigs.signedTx.txid, remoteSigs.txId)
       return Left(InvalidFundingSignature(fundingParams.channelId, Some(partiallySignedTx.txId)))
