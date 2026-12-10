@@ -706,7 +706,7 @@ class ShutdownStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike wit
     val htlcAmountClaimed = claimHtlcTxs.map(claimHtlcTx => {
       assert(claimHtlcTx.tx.txIn.size == 1)
       assert(claimHtlcTx.tx.txOut.size == 1)
-      Transaction.correctlySpends(claimHtlcTx.sign(), bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+      claimHtlcTx.sign().correctlySpends(bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
       claimHtlcTx.tx.txOut.head.amount
     }).sum
     // htlc will timeout and be eventually refunded so we have a little less than fundingSatoshis - pushMsat = 1000000 - 200000 = 800000 (because fees)
@@ -753,7 +753,7 @@ class ShutdownStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike wit
     val amountClaimed = claimTxs.map(claimTx => {
       assert(claimTx.txIn.size == 1)
       assert(claimTx.txOut.size == 1)
-      Transaction.correctlySpends(claimTx, bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+      claimTx.correctlySpends(bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
       claimTx.txOut.head.amount
     }).sum
     // htlc will timeout and be eventually refunded so we have a little less than fundingSatoshis - pushMsat - htlc1 = 1000000 - 200000 - 300 000 = 500000 (because fees)
@@ -786,7 +786,7 @@ class ShutdownStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike wit
     val mainPenaltyTx = alice2blockchain.expectFinalTxPublished("main-penalty").tx
     val htlc1PenaltyTx = alice2blockchain.expectFinalTxPublished("htlc-penalty").tx
     val htlc2PenaltyTx = alice2blockchain.expectFinalTxPublished("htlc-penalty").tx
-    Seq(mainTx, mainPenaltyTx, htlc1PenaltyTx, htlc2PenaltyTx).foreach(tx => Transaction.correctlySpends(tx, Seq(revokedTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS))
+    Seq(mainTx, mainPenaltyTx, htlc1PenaltyTx, htlc2PenaltyTx).foreach(tx => tx.correctlySpends(Seq(revokedTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS))
     // two main outputs are 300 000 and 200 000, htlcs are 300 000 and 200 000
     assert(mainTx.txOut.head.amount == 291_250.sat)
     assert(mainPenaltyTx.txOut.head.amount == 195_170.sat)
@@ -823,7 +823,7 @@ class ShutdownStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike wit
     val mainTx = alice2blockchain.expectFinalTxPublished("remote-main").tx
     val mainPenaltyTx = alice2blockchain.expectFinalTxPublished("main-penalty").tx
     val htlcPenaltyTx = alice2blockchain.expectFinalTxPublished("htlc-penalty").tx
-    Seq(mainTx, mainPenaltyTx, htlcPenaltyTx).foreach(tx => Transaction.correctlySpends(tx, Seq(revokedTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS))
+    Seq(mainTx, mainPenaltyTx, htlcPenaltyTx).foreach(tx => tx.correctlySpends(Seq(revokedTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS))
     // two main outputs are 300 000 and 200 000, htlcs are 300 000 and 200 000
     assert(mainTx.txOut(0).amount == 291_680.sat)
     assert(mainPenaltyTx.txOut(0).amount == 495_170.sat)
@@ -915,7 +915,7 @@ class ShutdownStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike wit
     val claimMain = alice2blockchain.expectFinalTxPublished("local-main-delayed").tx
     val htlc1 = alice2blockchain.expectReplaceableTxPublished[HtlcTimeoutTx].sign()
     val htlc2 = alice2blockchain.expectReplaceableTxPublished[HtlcTimeoutTx].sign()
-    Seq(claimMain, htlc1, htlc2).foreach(tx => Transaction.correctlySpends(tx, aliceCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS))
+    Seq(claimMain, htlc1, htlc2).foreach(tx => tx.correctlySpends(aliceCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS))
     alice2blockchain.expectWatchTxConfirmed(aliceCommitTx.txid)
     alice2blockchain.expectWatchOutputsSpent(Seq(claimMain, anchorTx, htlc1, htlc2).map(_.txIn.head.outPoint))
     alice2blockchain.expectNoMessage(100 millis)
@@ -926,7 +926,7 @@ class ShutdownStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike wit
       alice2blockchain.expectWatchTxConfirmed(htlcTimeoutTx.txid)
       alice ! WatchTxConfirmedTriggered(BlockHeight(2701), 3, htlcTimeoutTx)
       val htlcDelayedTx = alice2blockchain.expectFinalTxPublished("htlc-delayed")
-      Transaction.correctlySpends(htlcDelayedTx.tx, htlcTimeoutTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+      htlcDelayedTx.tx.correctlySpends(htlcTimeoutTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
       alice2blockchain.expectWatchOutputSpent(htlcDelayedTx.input)
     })
     awaitCond(alice.stateData.asInstanceOf[DATA_CLOSING].localCommitPublished.get.htlcDelayedOutputs.size == 2)
@@ -1024,8 +1024,8 @@ class ShutdownStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike wit
     val claimMain = alice2blockchain.expectFinalTxPublished("local-main-delayed")
     val htlcTxs = (0 until 2).map(_ => alice2blockchain.expectReplaceableTxPublished[HtlcTimeoutTx])
     // the main delayed output and htlc txs spend the commitment transaction
-    Transaction.correctlySpends(claimMain.tx, aliceCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
-    htlcTxs.foreach(tx => Transaction.correctlySpends(tx.sign(), aliceCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS))
+    claimMain.tx.correctlySpends(aliceCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    htlcTxs.foreach(tx => tx.sign().correctlySpends(aliceCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS))
     alice2blockchain.expectWatchTxConfirmed(aliceCommitTx.txid)
     alice2blockchain.expectWatchOutputsSpent((Seq(anchorTx.tx, claimMain.tx) ++ htlcTxs.map(_.tx)).flatMap(_.txIn.map(_.outPoint)))
     alice2blockchain.expectNoMessage(100 millis)

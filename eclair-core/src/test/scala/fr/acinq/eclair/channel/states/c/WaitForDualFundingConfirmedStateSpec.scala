@@ -796,7 +796,7 @@ class WaitForDualFundingConfirmedStateSpec extends TestKitBaseClass with Fixture
     aliceListener.expectMsgType[TransactionPublished]
     alice2blockchain.expectReplaceableTxPublished[ClaimRemoteAnchorTx]
     val claimMain = alice2blockchain.expectFinalTxPublished("remote-main")
-    Transaction.correctlySpends(claimMain.tx, Seq(bobCommitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimMain.tx.correctlySpends(Seq(bobCommitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectWatchTxConfirmed(bobCommitTx.txid)
     alice2blockchain.expectWatchOutputSpent(claimMain.input)
     aliceListener.expectMsgType[ChannelAborted]
@@ -832,7 +832,7 @@ class WaitForDualFundingConfirmedStateSpec extends TestKitBaseClass with Fixture
     assert(aliceListener.expectMsgType[TransactionPublished].tx.txid == bobCommitTx1.txid)
     alice2blockchain.expectReplaceableTxPublished[ClaimRemoteAnchorTx]
     val claimMain = alice2blockchain.expectFinalTxPublished("remote-main")
-    Transaction.correctlySpends(claimMain.tx, Seq(bobCommitTx1), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimMain.tx.correctlySpends(Seq(bobCommitTx1), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectWatchTxConfirmed(bobCommitTx1.txid)
     alice2blockchain.expectWatchOutputSpent(claimMain.input)
     aliceListener.expectMsgType[ChannelAborted]
@@ -855,7 +855,7 @@ class WaitForDualFundingConfirmedStateSpec extends TestKitBaseClass with Fixture
     alice2 ! WatchFundingSpentTriggered(bobCommitTx)
     alice2blockchain.expectReplaceableTxPublished[ClaimRemoteAnchorTx]
     val claimMainAlice = alice2blockchain.expectFinalTxPublished("remote-main")
-    Transaction.correctlySpends(claimMainAlice.tx, Seq(bobCommitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimMainAlice.tx.correctlySpends(Seq(bobCommitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectWatchTxConfirmed(bobCommitTx.txid)
     alice2blockchain.expectWatchOutputSpent(claimMainAlice.input)
     awaitCond(alice2.stateName == CLOSING)
@@ -866,7 +866,7 @@ class WaitForDualFundingConfirmedStateSpec extends TestKitBaseClass with Fixture
     bob2 ! WatchFundingSpentTriggered(aliceCommitTx)
     bob2blockchain.expectReplaceableTxPublished[ClaimRemoteAnchorTx]
     val claimMainBob = bob2blockchain.expectFinalTxPublished("remote-main")
-    Transaction.correctlySpends(claimMainBob.tx, Seq(aliceCommitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimMainBob.tx.correctlySpends(Seq(aliceCommitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     bob2blockchain.expectWatchTxConfirmed(aliceCommitTx.txid)
     bob2blockchain.expectWatchOutputSpent(claimMainBob.input)
     awaitCond(bob2.stateName == CLOSING)
@@ -894,7 +894,7 @@ class WaitForDualFundingConfirmedStateSpec extends TestKitBaseClass with Fixture
     alice2 ! WatchFundingSpentTriggered(bobCommitTx1)
     alice2blockchain.expectReplaceableTxPublished[ClaimRemoteAnchorTx]
     val claimMainAlice = alice2blockchain.expectFinalTxPublished("remote-main")
-    Transaction.correctlySpends(claimMainAlice.tx, Seq(bobCommitTx1), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimMainAlice.tx.correctlySpends(Seq(bobCommitTx1), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectWatchTxConfirmed(bobCommitTx1.txid)
     alice2blockchain.expectWatchOutputSpent(claimMainAlice.input)
     awaitCond(alice2.stateName == CLOSING)
@@ -907,7 +907,7 @@ class WaitForDualFundingConfirmedStateSpec extends TestKitBaseClass with Fixture
     bob2 ! WatchFundingSpentTriggered(aliceCommitTx1)
     bob2blockchain.expectReplaceableTxPublished[ClaimRemoteAnchorTx]
     val claimMainBob = bob2blockchain.expectFinalTxPublished("remote-main")
-    Transaction.correctlySpends(claimMainBob.tx, Seq(aliceCommitTx1), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimMainBob.tx.correctlySpends(Seq(aliceCommitTx1), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     bob2blockchain.expectWatchTxConfirmed(aliceCommitTx1.txid)
     bob2blockchain.expectWatchOutputSpent(claimMainBob.input)
     awaitCond(bob2.stateName == CLOSING)
@@ -1351,7 +1351,7 @@ class WaitForDualFundingConfirmedStateSpec extends TestKitBaseClass with Fixture
     alice2blockchain.expectFinalTxPublished(aliceCommitTx.txid)
     val anchorTxLocal = alice2blockchain.expectReplaceableTxPublished[ClaimLocalAnchorTx]
     val claimMainLocal = alice2blockchain.expectFinalTxPublished("local-main-delayed")
-    Transaction.correctlySpends(claimMainLocal.tx, Seq(aliceCommitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimMainLocal.tx.correctlySpends(Seq(aliceCommitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectWatchTxConfirmed(aliceCommitTx.txid)
     alice2blockchain.expectWatchOutputSpent(claimMainLocal.input)
     alice2blockchain.expectWatchOutputSpent(anchorTxLocal.input.outPoint)
@@ -1360,7 +1360,7 @@ class WaitForDualFundingConfirmedStateSpec extends TestKitBaseClass with Fixture
     alice ! WatchFundingSpentTriggered(bobCommitTx)
     val anchorTxRemote = alice2blockchain.expectReplaceableTxPublished[ClaimRemoteAnchorTx]
     val claimMainRemote = alice2blockchain.expectFinalTxPublished("remote-main")
-    Transaction.correctlySpends(claimMainRemote.tx, Seq(bobCommitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimMainRemote.tx.correctlySpends(Seq(bobCommitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectWatchTxConfirmed(bobCommitTx.txid)
     alice2blockchain.expectWatchOutputSpent(claimMainRemote.input)
     alice2blockchain.expectWatchOutputSpent(anchorTxRemote.input.outPoint)
@@ -1387,7 +1387,7 @@ class WaitForDualFundingConfirmedStateSpec extends TestKitBaseClass with Fixture
     alice2blockchain.expectFinalTxPublished(aliceCommitTx2.txid)
     val anchorTx2 = alice2blockchain.expectReplaceableTxPublished[ClaimLocalAnchorTx]
     val claimMain2 = alice2blockchain.expectFinalTxPublished("local-main-delayed")
-    Transaction.correctlySpends(claimMain2.tx, Seq(aliceCommitTx2), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimMain2.tx.correctlySpends(Seq(aliceCommitTx2), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectWatchTxConfirmed(aliceCommitTx2.txid)
     alice2blockchain.expectWatchOutputsSpent(Seq(anchorTx2.input.outPoint, claimMain2.input))
 
@@ -1399,7 +1399,7 @@ class WaitForDualFundingConfirmedStateSpec extends TestKitBaseClass with Fixture
     alice2blockchain.expectFinalTxPublished(aliceCommitTx1.txid)
     val anchorTx1 = alice2blockchain.expectReplaceableTxPublished[ClaimLocalAnchorTx]
     val claimMain1 = alice2blockchain.expectFinalTxPublished("local-main-delayed")
-    Transaction.correctlySpends(claimMain1.tx, Seq(aliceCommitTx1), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimMain1.tx.correctlySpends(Seq(aliceCommitTx1), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectWatchTxConfirmed(aliceCommitTx1.txid)
     alice2blockchain.expectWatchOutputsSpent(Seq(anchorTx1.input.outPoint, claimMain1.input))
     testUnusedInputsUnlocked(aliceWallet, Seq(fundingTx2))
@@ -1408,7 +1408,7 @@ class WaitForDualFundingConfirmedStateSpec extends TestKitBaseClass with Fixture
     alice ! WatchFundingSpentTriggered(bobCommitTx1)
     val anchorRemote = alice2blockchain.expectReplaceableTxPublished[ClaimRemoteAnchorTx]
     val claimMainRemote = alice2blockchain.expectFinalTxPublished("remote-main")
-    Transaction.correctlySpends(claimMainRemote.tx, Seq(bobCommitTx1), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimMainRemote.tx.correctlySpends(Seq(bobCommitTx1), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectWatchTxConfirmed(bobCommitTx1.txid)
     alice2blockchain.expectWatchOutputsSpent(Seq(anchorRemote.input.outPoint, claimMainRemote.input))
     assert(alice.stateName == CLOSING)
@@ -1447,7 +1447,7 @@ class WaitForDualFundingConfirmedStateSpec extends TestKitBaseClass with Fixture
     alice2blockchain.expectFinalTxPublished(commitTx.txid)
     alice2blockchain.expectReplaceableTxPublished[ClaimLocalAnchorTx]
     val claimMain = alice2blockchain.expectFinalTxPublished("local-main-delayed")
-    Transaction.correctlySpends(claimMain.tx, Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimMain.tx.correctlySpends(Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectWatchTxConfirmed(commitTx.txid)
   }
 

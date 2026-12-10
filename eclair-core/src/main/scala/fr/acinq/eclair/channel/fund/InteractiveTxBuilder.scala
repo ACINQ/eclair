@@ -1238,7 +1238,7 @@ object InteractiveTxSigningSession {
     }
     // Our peer could otherwise create a valid transaction that cannot be relayed, which would prevent us from publishing
     // our commitment if it spends that transaction.
-    if (!Transactions.isWitnessStandard(txWithSigs.signedTx, partiallySignedTx.tx.inputDetails)) {
+    if (!txWithSigs.signedTx.isWitnessStandard(partiallySignedTx.tx.inputDetails)) {
       log.info("invalid tx_signatures: non-standard witness")
       return Left(InvalidFundingSignature(fundingParams.channelId, Some(partiallySignedTx.txId)))
     }
@@ -1263,7 +1263,7 @@ object InteractiveTxSigningSession {
       val remoteOutputs = txWithSigs.tx.remoteInputs.map(i => i.outPoint -> i.txOut).toMap
       sharedOutput ++ localOutputs ++ remoteOutputs
     }
-    Try(Transaction.correctlySpends(txWithSigs.signedTx, previousOutputs, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)) match {
+    Try(txWithSigs.signedTx.correctlySpends(previousOutputs, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)) match {
       case Failure(f) =>
         log.info("invalid tx_signatures: {}", f.getMessage)
         Left(InvalidFundingSignature(fundingParams.channelId, Some(partiallySignedTx.txId)))

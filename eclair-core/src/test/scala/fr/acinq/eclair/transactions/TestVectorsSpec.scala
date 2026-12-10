@@ -258,7 +258,7 @@ trait TestVectorsSpec extends AnyFunSuite with Logging {
     })
 
     assert(Transactions.getCommitTxNumber(commitTx, localIsChannelOpener = true, Local.payment_basepoint, Remote.payment_basepoint) == Local.commitTxNumber)
-    Transaction.correctlySpends(commitTx, Seq(fundingTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    commitTx.correctlySpends(Seq(fundingTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     logger.info(s"output commit_tx: $commitTx")
 
     val unsignedHtlcTxs = Transactions.makeHtlcTxs(
@@ -278,7 +278,7 @@ trait TestVectorsSpec extends AnyFunSuite with Logging {
         }
         val preimage = paymentPreimages.find(p => Crypto.sha256(p) == tx.paymentHash).get
         val tx1 = tx.addRemoteSig(localCommitmentKeys, remoteSig, preimage).sign()
-        Transaction.correctlySpends(tx1, Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+        tx1.correctlySpends(Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
         logger.info(s"# signature for output #${tx.input.outPoint.index} (htlc-success for htlc #$htlcIndex)")
         logger.info(s"remote_htlc_signature = ${encodeWitnessEcdsaSig(remoteSig, SIGHASH_ALL).dropRight(1).toHex}")
         logger.info(s"# local_htlc_signature = ${encodeWitnessEcdsaSig(tx.addRemoteSig(localCommitmentKeys, remoteSig, preimage).localSig(WalletInputs(Nil, None)), SIGHASH_ALL).dropRight(1).toHex}")
@@ -291,7 +291,7 @@ trait TestVectorsSpec extends AnyFunSuite with Logging {
           case _: RedeemInfo.Taproot => ???
         }
         val tx1 = tx.addRemoteSig(localCommitmentKeys, remoteSig).sign()
-        Transaction.correctlySpends(tx1, Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+        tx1.correctlySpends(Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
         logger.info(s"# signature for output #${tx.input.outPoint.index} (htlc-timeout for htlc #$htlcIndex)")
         logger.info(s"remote_htlc_signature = ${encodeWitnessEcdsaSig(remoteSig, SIGHASH_ALL).dropRight(1).toHex}")
         logger.info(s"# local_htlc_signature = ${encodeWitnessEcdsaSig(tx.addRemoteSig(localCommitmentKeys, remoteSig).localSig(WalletInputs(Nil, None)), SIGHASH_ALL).dropRight(1).toHex}")
@@ -615,7 +615,7 @@ class SimpleTaprootCommitmentsTestVectorSpec extends AnyFunSuite {
       val remoteSig = txInfo.partialSign(keys.remoteFundingKey, keys.localFundingKey.publicKey, remoteNonce, Seq(localNonce.publicNonce, remoteNonce.publicNonce)).toOption.get
       assert(remoteSig.partialSig.toHex == t.remote_partial_sig)
       val commitTx = txInfo.aggregateSigs(keys.localFundingKey.publicKey, keys.remoteFundingKey.publicKey, localSig, remoteSig).toOption.get
-      Transaction.correctlySpends(commitTx, Seq(fundingTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+      commitTx.correctlySpends(Seq(fundingTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
       assert(commitTx.toString() == t.expected_commitment_tx_hex)
       // We verify that HTLC transactions match.
       val unsignedHtlcTxs = makeHtlcTxs(commitTx, outputs, ZeroFeeHtlcTxSimpleTaprootChannelCommitmentFormat)
@@ -624,7 +624,7 @@ class SimpleTaprootCommitmentsTestVectorSpec extends AnyFunSuite {
       val preimages = t.htlcs.map(htlc => Crypto.sha256(ByteVector.fromValidHex(htlc.preimage)) -> ByteVector32.fromValidHex(htlc.preimage)).toMap
       unsignedHtlcTxs.zip(t.htlc_descs).foreach { case (unsignedHtlcTx, desc) =>
         val expectedTx = Transaction.read(desc.resolution_tx_hex)
-        Transaction.correctlySpends(expectedTx, Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+        expectedTx.correctlySpends(Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
         assert(unsignedHtlcTx.tx == expectedTx.updateWitness(0, ScriptWitness.empty))
         val remoteSig = ByteVector64.fromValidHex(desc.remote_partial_sig_hex)
         assert(unsignedHtlcTx.checkRemoteSig(localKeys, remoteSig))
@@ -632,7 +632,7 @@ class SimpleTaprootCommitmentsTestVectorSpec extends AnyFunSuite {
           case htlcTx: UnsignedHtlcSuccessTx => htlcTx.addRemoteSig(localKeys, remoteSig, preimages(htlcTx.paymentHash)).sign()
           case htlcTx: UnsignedHtlcTimeoutTx => htlcTx.addRemoteSig(localKeys, remoteSig).sign()
         }
-        Transaction.correctlySpends(signedTx, Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+        signedTx.correctlySpends(Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
         assert(signedTx.toString() == desc.resolution_tx_hex)
       }
     })
@@ -726,7 +726,7 @@ class ZeroFeeCommitmentsTestVectorSpec extends AnyFunSuite {
       val localSig = txInfo.sign(localFundingPriv, remoteFundingPriv.publicKey)
       val remoteSig = txInfo.sign(remoteFundingPriv, localFundingPriv.publicKey)
       val commitTx = txInfo.aggregateSigs(localFundingPriv.publicKey, remoteFundingPriv.publicKey, localSig, remoteSig)
-      Transaction.correctlySpends(commitTx, Map(fundingOutput -> TxOut(fundingAmount, fundingInfo.pubkeyScript)), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+      commitTx.correctlySpends(Map(fundingOutput -> TxOut(fundingAmount, fundingInfo.pubkeyScript)), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
       assert(commitTx.toString() == t.signed_commit_tx)
       val htlcTxs = makeHtlcTxs(commitTx, outputs, commitmentFormat).map(htlcTx => {
         val remoteSig = htlcTx.localSig(remoteKeys)
@@ -735,7 +735,7 @@ class ZeroFeeCommitmentsTestVectorSpec extends AnyFunSuite {
           case htlcTx: UnsignedHtlcTimeoutTx => htlcTx.addRemoteSig(localKeys, remoteSig).sign()
         }
       })
-      htlcTxs.foreach(tx => Transaction.correctlySpends(tx, Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS))
+      htlcTxs.foreach(tx => tx.correctlySpends(Seq(commitTx), ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS))
       assert(htlcTxs.map(_.toString()).toSet == t.signed_htlc_success_txs.toSet ++ t.signed_htlc_timeout_txs.toSet)
     })
   }

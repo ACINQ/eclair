@@ -369,7 +369,7 @@ class OfflineStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
 
     // alice is able to claim its main output
     val claimMainOutput = alice2blockchain.expectMsgType[PublishFinalTx].tx
-    Transaction.correctlySpends(claimMainOutput, bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimMainOutput.correctlySpends(bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
   }
 
   def reconnectWithOutdatedCommitment(f: FixtureParam): Transaction = {
@@ -427,7 +427,7 @@ class OfflineStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     alice2blockchain.expectFinalTxPublished(localCommitPublished.commitTx.txid)
     val anchorTx = alice2blockchain.expectReplaceableTxPublished[ClaimLocalAnchorTx]
     val mainDelayedTx = alice2blockchain.expectFinalTxPublished("local-main-delayed")
-    Transaction.correctlySpends(mainDelayedTx.tx, localCommitPublished.commitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    mainDelayedTx.tx.correctlySpends(localCommitPublished.commitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectWatchTxConfirmed(localCommitPublished.commitTx.txid)
     alice2blockchain.expectWatchOutputsSpent(Seq(mainDelayedTx.input, anchorTx.input.outPoint))
     alice2blockchain.expectNoMessage(100 millis)
@@ -435,7 +435,7 @@ class OfflineStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     // alice is still able to spent bob's commitment if he decides to publish it anyway
     alice ! WatchFundingSpentTriggered(bobCommitTx)
     val claimMainOutput = alice2blockchain.expectMsgType[PublishFinalTx].tx
-    Transaction.correctlySpends(claimMainOutput, bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimMainOutput.correctlySpends(bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
 
     // alice wins the race
     alice ! WatchTxConfirmedTriggered(BlockHeight(0), 0, localCommitPublished.commitTx)
@@ -453,7 +453,7 @@ class OfflineStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     alice2blockchain.expectFinalTxPublished(localCommitPublished.commitTx.txid)
     val anchorTx = alice2blockchain.expectReplaceableTxPublished[ClaimLocalAnchorTx]
     val mainDelayedTx = alice2blockchain.expectFinalTxPublished("local-main-delayed")
-    Transaction.correctlySpends(mainDelayedTx.tx, localCommitPublished.commitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    mainDelayedTx.tx.correctlySpends(localCommitPublished.commitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectWatchTxConfirmed(localCommitPublished.commitTx.txid)
     alice2blockchain.expectWatchOutputsSpent(Seq(mainDelayedTx.input, anchorTx.input.outPoint))
     alice2blockchain.expectNoMessage(100 millis)
@@ -461,7 +461,7 @@ class OfflineStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     // alice is still able to spent bob's commitment if he decides to publish it anyway
     alice ! WatchFundingSpentTriggered(bobCommitTx)
     val claimMainOutput = alice2blockchain.expectMsgType[PublishFinalTx].tx
-    Transaction.correctlySpends(claimMainOutput, bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimMainOutput.correctlySpends(bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
 
     // bob wins the race
     alice ! WatchTxConfirmedTriggered(BlockHeight(0), 0, bobCommitTx)
@@ -493,7 +493,7 @@ class OfflineStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     val anchorTx = alice2blockchain.expectReplaceableTxPublished[ClaimLocalAnchorTx]
     val mainDelayedTx = alice2blockchain.expectFinalTxPublished("local-main-delayed")
     val htlcTimeoutTx = alice2blockchain.expectReplaceableTxPublished[HtlcTimeoutTx]
-    Transaction.correctlySpends(mainDelayedTx.tx, localCommitPublished.commitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    mainDelayedTx.tx.correctlySpends(localCommitPublished.commitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     alice2blockchain.expectWatchTxConfirmed(localCommitPublished.commitTx.txid)
     alice2blockchain.expectWatchOutputsSpent(Seq(mainDelayedTx.input, anchorTx.input.outPoint, htlcTimeoutTx.input.outPoint))
     alice2blockchain.expectNoMessage(100 millis)
@@ -504,9 +504,9 @@ class OfflineStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     // alice is able to claim her main output and the htlc (once it times out)
     alice2blockchain.expectReplaceableTxPublished[ClaimRemoteAnchorTx]
     val claimMainOutput = alice2blockchain.expectMsgType[PublishFinalTx].tx
-    Transaction.correctlySpends(claimMainOutput, bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimMainOutput.correctlySpends(bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     val claimHtlc = alice2blockchain.expectReplaceableTxPublished[ClaimHtlcTimeoutTx]
-    Transaction.correctlySpends(claimHtlc.sign(), bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimHtlc.sign().correctlySpends(bobCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
   }
 
   test("counterparty lies about having a more recent commitment and publishes revoked commitment", Tag(IgnoreChannelUpdates)) { f =>
@@ -531,7 +531,7 @@ class OfflineStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     alice2blockchain.expectFinalTxPublished(localCommitPublished.commitTx.txid)
     val anchorTx = alice2blockchain.expectReplaceableTxPublished[ClaimLocalAnchorTx]
     val mainDelayedTx = alice2blockchain.expectFinalTxPublished("local-main-delayed")
-    Transaction.correctlySpends(mainDelayedTx.tx, localCommitPublished.commitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    mainDelayedTx.tx.correctlySpends(localCommitPublished.commitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     val htlcTimeoutTx = alice2blockchain.expectReplaceableTxPublished[HtlcTimeoutTx]
     alice2blockchain.expectWatchTxConfirmed(localCommitPublished.commitTx.txid)
     alice2blockchain.expectWatchOutputsSpent(Seq(mainDelayedTx.input, anchorTx.input.outPoint, htlcTimeoutTx.input.outPoint))
@@ -543,9 +543,9 @@ class OfflineStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     // alice is able to claim all outputs
     assert(bobRevokedCommitTx.txOut.length == 4)
     val claimMainOutput = alice2blockchain.expectMsgType[PublishFinalTx].tx
-    Transaction.correctlySpends(claimMainOutput, bobRevokedCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimMainOutput.correctlySpends(bobRevokedCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     val claimRevokedOutput = alice2blockchain.expectMsgType[PublishFinalTx].tx
-    Transaction.correctlySpends(claimRevokedOutput, bobRevokedCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    claimRevokedOutput.correctlySpends(bobRevokedCommitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     assert(claimRevokedOutput.txIn.head.outPoint.index != claimMainOutput.txIn.head.outPoint.index)
   }
 
@@ -590,7 +590,7 @@ class OfflineStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with
     bob2blockchain.expectFinalTxPublished(localCommitPublished.commitTx.txid)
     val anchorTx = bob2blockchain.expectReplaceableTxPublished[ClaimLocalAnchorTx]
     val mainDelayedTx = bob2blockchain.expectFinalTxPublished("local-main-delayed")
-    Transaction.correctlySpends(mainDelayedTx.tx, localCommitPublished.commitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
+    mainDelayedTx.tx.correctlySpends(localCommitPublished.commitTx :: Nil, ScriptFlags.STANDARD_SCRIPT_VERIFY_FLAGS)
     bob2blockchain.expectWatchTxConfirmed(localCommitPublished.commitTx.txid)
     bob2blockchain.expectWatchOutputsSpent(Seq(mainDelayedTx.input, anchorTx.input.outPoint))
     bob2blockchain.expectMsgType[WatchOutputSpent]
