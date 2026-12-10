@@ -2928,6 +2928,35 @@ class NormalStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with 
     alice2bob.expectMsg(UpdateFee(initialState.commitments.channelId, TestConstants.anchorOutputsFeeratePerKw * 1.25))
   }
 
+  test("recv CurrentFeerate (when funder, too many pending UpdateFee)") { f =>
+    import f._
+    val event = CurrentFeerates.BitcoinCore(FeeratesPerKw.single(TestConstants.anchorOutputsFeeratePerKw / 2).copy(minimum = FeeratePerKw(250 sat)))
+    alice.setBitcoinCoreFeerates(event.feeratesPerKw)
+    // Bob revokes his commitments but never receives Alice's revocation, so he cannot sign Alice's updates.
+    alice ! event
+    alice2bob.expectMsgType[UpdateFee]
+    alice2bob.forward(bob)
+    alice2bob.expectMsgType[CommitSig]
+    alice2bob.forward(bob)
+    bob2alice.expectMsgType[RevokeAndAck]
+    bob2alice.forward(alice)
+    bob2alice.expectMsgType[CommitSig]
+    alice ! event
+    alice2bob.expectMsgType[UpdateFee]
+    alice2bob.forward(bob)
+    alice2bob.expectMsgType[CommitSig]
+    alice2bob.forward(bob)
+    bob2alice.expectMsgType[RevokeAndAck]
+    bob2alice.forward(alice)
+    alice ! event
+    alice2bob.expectMsgType[UpdateFee]
+    alice2bob.expectMsgType[CommitSig]
+    assert(alice.stateData.asInstanceOf[DATA_NORMAL].commitments.changes.localChanges.all.count(_.isInstanceOf[UpdateFee]) == 3)
+    // We don't send another update_fee until Bob signs the previous ones.
+    alice ! event
+    alice2bob.expectNoMessage(100 millis)
+  }
+
   test("recv CurrentFeerate (when funder, doesn't trigger an UpdateFee)") { f =>
     import f._
     val initialState = alice.stateData.asInstanceOf[DATA_NORMAL]

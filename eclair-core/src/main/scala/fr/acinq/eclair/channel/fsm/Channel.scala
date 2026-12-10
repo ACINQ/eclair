@@ -3558,7 +3558,11 @@ class Channel(val nodeParams: NodeParams, val channelKeys: ChannelKeys, val wall
     val networkFeeratePerKw = nodeParams.onChainFeeConf.getCommitmentFeerate(nodeParams.currentBitcoinCoreFeerates, remoteNodeId, d.commitments.latest.commitmentFormat)
     val currentFeeratePerKw = commitments.localCommit.spec.commitTxFeerate
     val shouldUpdateFee = d.commitments.localChannelParams.paysCommitTxFees && nodeParams.onChainFeeConf.shouldUpdateFee(currentFeeratePerKw, networkFeeratePerKw, d.commitments.latest.commitmentFormat)
-    if (shouldUpdateFee) {
+    // We limit the number of update_fee that our peer hasn't signed yet: otherwise, if our peer revokes our commitments
+    // but never signs our updates, our localChanges.acked would keep growing. We allow a few of them in case our peer
+    // is slow to sign.
+    val pendingUpdateFee = d.commitments.changes.localChanges.all.count(_.isInstanceOf[UpdateFee])
+    if (shouldUpdateFee && pendingUpdateFee < 3) {
       self ! CMD_UPDATE_FEE(networkFeeratePerKw, commit = true)
     }
     stay()
