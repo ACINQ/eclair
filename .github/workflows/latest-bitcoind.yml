@@ -22,7 +22,7 @@ jobs:
           path: bitcoin
 
       - name: Install bitcoind dependencies
-        run: sudo apt-get install build-essential cmake pkg-config bsdmainutils python3 libevent-dev libboost-dev libminiupnpc-dev libnatpmp-dev libzmq3-dev libsqlite3-dev systemtap-sdt-dev
+        run: sudo apt-get update && sudo apt-get install -y build-essential cmake python3 libboost-dev libsqlite3-dev libcapnp-dev capnproto libzmq3-dev pkgconf systemtap-sdt-dev
         working-directory: ./bitcoin
 
       - name: Init and configure cmake build
