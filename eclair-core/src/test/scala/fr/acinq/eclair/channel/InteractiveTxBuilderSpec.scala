@@ -2891,6 +2891,7 @@ class InteractiveTxBuilderSpec extends TestKitBaseClass with AnyFunSuiteLike wit
       TxAddOutput(params.channelId, UInt64(0), 25_000 sat, validScript) -> InvalidSerialId(params.channelId, UInt64(0)),
       TxAddOutput(params.channelId, UInt64(1), 45_000 sat, validScript) -> DuplicateSerialId(params.channelId, UInt64(1)),
       TxAddOutput(params.channelId, UInt64(3), 329 sat, validScript) -> OutputBelowDust(params.channelId, UInt64(3), 329 sat, 330 sat),
+      TxAddOutput(params.channelId, UInt64(3), 2_100_000_000_000_001L sat, validScript) -> OutputAboveMaxMoney(params.channelId, UInt64(3), 2_100_000_000_000_001L sat),
     )
     testCases.foreach {
       case (output, expected) =>
@@ -2906,6 +2907,24 @@ class InteractiveTxBuilderSpec extends TestKitBaseClass with AnyFunSuiteLike wit
         alice ! ReceiveMessage(output)
         assert(probe.expectMsgType[RemoteFailure].cause == expected)
     }
+  }
+
+  test("invalid total output amount") {
+    val probe = TestProbe()
+    val wallet = new SingleKeyOnChainWallet()
+    val params = createFixtureParams(ChannelTypes.AnchorOutputsZeroFeeHtlcTx(), 100_000 sat, 0 sat, FeeratePerKw(1000 sat), 330 sat, 0)
+    val validScript = Script.write(Script.pay2wpkh(randomKey().publicKey))
+    val bob = params.spawnTxBuilderBob(wallet)
+    bob ! Start(probe.ref)
+    // Each output is below the maximum amount of bitcoin, but their sum isn't (and overflows when converted to msat).
+    (0 until 5).foreach(i => bob ! ReceiveMessage(TxAddOutput(params.channelId, UInt64(2 * i), 2_000_000_000_000_000L sat, validScript)))
+    bob ! ReceiveMessage(TxAddOutput(params.channelId, UInt64(10), params.fundingParamsB.fundingAmount, params.fundingPubkeyScript))
+    bob ! ReceiveMessage(TxComplete(params.channelId))
+    val failure = probe.fishForMessage(5 seconds) {
+      case _: RemoteFailure => true
+      case _ => false
+    }
+    assert(failure.asInstanceOf[RemoteFailure].cause == InvalidCompleteInteractiveTx(params.channelId, "amount above max money"))
   }
 
   test("remove unknown input/output") {
