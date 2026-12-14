@@ -56,6 +56,9 @@ class CltvExpirySpec extends AnyFunSuite with ParallelTestExecution {
     assert(e + CltvExpiryDelta(561) == CltvExpiry(1666))
     assert(e - CltvExpiryDelta(561) == CltvExpiry(544))
     assert(e - CltvExpiry(561) == CltvExpiryDelta(544))
+    // the difference between two expiries doesn't overflow (expiries are uint32, deltas are int32)
+    assert(CltvExpiry(930_000) - CltvExpiry(4_294_000_000L) == CltvExpiryDelta(Int.MinValue))
+    assert(CltvExpiry(4_294_000_000L) - CltvExpiry(930_000) == CltvExpiryDelta(Int.MaxValue))
 
     // compare
     assert(e <= CltvExpiry(1105))

@@ -30,7 +30,9 @@ case class CltvExpiry(private val underlying: BlockHeight) extends Ordered[CltvE
   // @formatter:off
   def +(d: CltvExpiryDelta): CltvExpiry = CltvExpiry(underlying + d.toInt)
   def -(d: CltvExpiryDelta): CltvExpiry = CltvExpiry(underlying - d.toInt)
-  def -(other: CltvExpiry): CltvExpiryDelta = CltvExpiryDelta((underlying - other.underlying).toInt)
+  // Expiries are uint32 while deltas are int32: we saturate the difference to avoid overflows (which would let our peers
+  // bypass our expiry delta checks).
+  def -(other: CltvExpiry): CltvExpiryDelta = CltvExpiryDelta((underlying - other.underlying).max(Int.MinValue).min(Int.MaxValue).toInt)
   override def compare(other: CltvExpiry): Int = underlying.compareTo(other.underlying)
   def blockHeight: BlockHeight = underlying
   def toLong: Long = underlying.toLong
