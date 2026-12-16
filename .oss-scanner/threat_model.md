@@ -61,7 +61,7 @@ We rate on three criteria, in decreasing order of importance: the ability to ste
 | A peer makes us lose funds without gaining them (burning fees, forcing unfavourable on-chain transactions, locking funds for a very long time), at little cost to itself | **Medium** to **High**, depending on amount and cost |
 | A peer forces the closing of its own channel with us, or makes one channel unusable, at a cost to us that is larger than the normal cost of a force-close | **Medium** |
 | Denial of service that only affects the attacker's own connection or channel, or that needs sustained resources comparable to its effect | **Low** |
-| Privacy leaks beyond what the protocol already reveals (for example identifying the recipient of a blinded payment, or leaking private channels through gossip) | **Low** to **Medium** |
+| Privacy leaks beyond what the protocol already reveals (for example identifying the recipient of a blinded payment, or leaking private channels through gossip) | **Medium** |
 | Missing validation or hardening with no demonstrated consequence | **Low** or informational |
 
 An exception in a channel that is not a `ChannelException` goes through `channel.unhandled-exception-strategy`: by default it force-closes that channel, and operators may configure it to stop the node instead.
@@ -76,7 +76,7 @@ In general, an attack that only needs a TCP connection ranks above one that need
 - **Bitcoin Core, for chain data only.** It is trusted for blocks, confirmations, mempool content and fee estimates: do not report attacks where it lies about the chain. It is **not** trusted with funds. In a typical production setup eclair manages the on-chain keys itself (`docs/ManagingBitcoinCoreKeys.md`) and Bitcoin Core only holds a watch-only wallet, possibly on a less secure host. Eclair must then verify everything it signs: a transaction, PSBT, address or derivation path returned by Bitcoin Core that makes eclair sign away wallet funds is in scope (`crypto/keymanager/LocalOnChainKeyManager.scala`).
 - **The cluster link.** A malicious front or backend, or an attacker on the internal network between them, is out of scope.
 - **Other features that are disabled by default** are in scope, but say so in the report: the rating depends on it. This does not apply to the experimental features listed above, which are rated as if they were enabled.
-- **Deliberate trust trade-offs** that are documented: zero-conf channels trust the funder not to double-spend, and zero-reserve channels remove the counterparty's penalty incentive on purpose. Report cases where these are granted to a peer that was not meant to get them, not the trade-off itself.
+- **Deliberate trust trade-offs** that are documented: zero-conf channels trust the funder not to double-spend, and zero-reserve channels remove the counterparty's penalty incentive on purpose. On-the-fly funding with `from_future_htlc` funds the peer before it pays, trusting it to accept the HTLCs that carry the fees; we bound that loss with `max-suspicious-peers`. Report cases where these are granted to a peer that was not meant to get them, not the trade-off itself.
 - **Test code, documentation and build files**: `src/test/`, `docs/`, `contrib/`, `monitoring/`.
 - **Dependencies** (Akka, scodec, bitcoin-lib, secp256k1, JDBC drivers). Report how eclair uses them, not their internals.
 
