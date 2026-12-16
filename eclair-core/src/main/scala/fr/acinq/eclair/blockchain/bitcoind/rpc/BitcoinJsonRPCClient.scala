@@ -28,10 +28,15 @@ trait BitcoinJsonRPCClient {
   def chainHash: BlockHash
   def wallet: Option[String]
   def invoke(method: String, params: Any*)(implicit ec: ExecutionContext): Future[JValue]
+  /** Invoke an RPC using named parameters, which lets us skip optional parameters. */
+  def invokeNamed(method: String, params: Map[String, Any])(implicit ec: ExecutionContext): Future[JValue]
   // @formatter:on
 }
 
-case class JsonRPCRequest(jsonrpc: String = "1.0", id: String, method: String, params: Seq[Any])
+/**
+ * @param params either a list of positional parameters (Seq[Any]) or named parameters (Map[String, Any]).
+ */
+case class JsonRPCRequest(jsonrpc: String = "1.0", id: String, method: String, params: Any)
 
 object JsonRPCRequest {
   private val nextId = new AtomicLong(0)
