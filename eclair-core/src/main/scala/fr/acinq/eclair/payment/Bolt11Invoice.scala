@@ -540,6 +540,14 @@ object Bolt11Invoice {
       case Success(value) => value
       case Failure(e) => throw e
     }
+    // BOLT 11: a reader MUST fail the payment if any field with fixed data_length (p, h, s, n) does not have the correct length (52, 52, 52, 53).
+    // A wrong-length p, h or s field is decoded as an invalid tag and would otherwise be skipped when another field of the right length is present.
+    val invalidFixedLength = bolt11Data.taggedFields.exists {
+      case _: InvalidTag1 | _: InvalidTag16 | _: InvalidTag23 => true
+      case UnknownTag19(data) => data.size != 53 * 5
+      case _ => false
+    }
+    require(!invalidFixedLength, "p, h, s or n field does not have the correct length")
     Bolt11Invoice(
       prefix = prefix,
       amount_opt = amount_opt,
