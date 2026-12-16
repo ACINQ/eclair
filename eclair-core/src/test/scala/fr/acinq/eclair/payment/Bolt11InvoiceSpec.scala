@@ -325,6 +325,28 @@ class Bolt11InvoiceSpec extends AnyFunSuite {
     assert(invoice.sign(priv).toString == ref)
   }
 
+  test("Same, but including fields which must be ignored") {
+    // BOLT 11: an unknown field, and an f field of version 19, both of which a reader must skip.
+    val ref = "lnbc25m1pvjluezpp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq5vdhkven9v5sxyetpdeessp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygs9q5sqqqqqqqqqqqqqqqqsgq2qrqqqfppnqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqcsenjd934c02h7v9deyju0t43ye2y38nd2h2wr0ykzlqs7v873jkvvg36kfwwmp9lftrn8a3gp4ax52zpvyc7quffgjjj7avx7we9zcp3dce9d"
+    val Success(invoice) = Bolt11Invoice.fromString(ref)
+    assert(invoice.prefix == "lnbc")
+    assert(invoice.amount_opt.contains(2500000000L msat))
+    assert(invoice.paymentHash.bytes == hex"0001020304050607080900010203040506070809000102030405060708090102")
+    assert(invoice.paymentSecret.bytes == hex"1111111111111111111111111111111111111111111111111111111111111111")
+    assert(invoice.createdAt == TimestampSecond(1496314658L))
+    assert(invoice.nodeId == PublicKey(hex"03e7156ae33b0a208d0744199163177e909e80176e55d97a2f221ede0f934dd9ad"))
+    assert(invoice.description == Left("coffee beans"))
+    assert(invoice.tags.collect { case f: FallbackAddress => f.version } == Seq(19.toByte))
+    assert(invoice.fallbackAddress().isEmpty)
+    assert(invoice.sign(priv).toString == ref)
+
+    // A later f field with a known version is used; the version-19 field stays ignored.
+    val withFallback = invoice.copy(tags = invoice.tags :+ FallbackAddress("1RustyRX2oai4EYYDpQGWvEL62BBGqN9T"), signature = ByteVector.empty).sign(priv)
+    val Success(decoded) = Bolt11Invoice.fromString(withFallback.toString)
+    assert(decoded.fallbackAddress().contains("1RustyRX2oai4EYYDpQGWvEL62BBGqN9T"))
+    assert(decoded.tags.collect { case f: FallbackAddress => f.version } == Seq(19.toByte, FallbackAddress("1RustyRX2oai4EYYDpQGWvEL62BBGqN9T").version))
+  }
+
   test("On mainnet, please send 0.00967878534 BTC for a list of items within one week, amount in pico-BTC") {
     val ref = "lnbc9678785340p1pwmna7lpp5gc3xfm08u9qy06djf8dfflhugl6p7lgza6dsjxq454gxhj9t7a0sd8dgfkx7cmtwd68yetpd5s9xar0wfjn5gpc8qhrsdfq24f5ggrxdaezqsnvda3kkum5wfjkzmfqf3jkgem9wgsyuctwdus9xgrcyqcjcgpzgfskx6eqf9hzqnteypzxz7fzypfhg6trddjhygrcyqezcgpzfysywmm5ypxxjemgw3hxjmn8yptk7untd9hxwg3q2d6xjcmtv4ezq7pqxgsxzmnyyqcjqmt0wfjjq6t5v4khxsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygsxqyjw5qcqp2rzjq0gxwkzc8w6323m55m4jyxcjwmy7stt9hwkwe2qxmy8zpsgg7jcuwz87fcqqeuqqqyqqqqlgqqqqn3qq9q9qrsgqrvgkpnmps664wgkp43l22qsgdw4ve24aca4nymnxddlnp8vh9v2sdxlu5ywdxefsfvm0fq3sesf08uf6q9a2ke0hc9j6z6wlxg5z5kqpu2v9wz"
     val Success(invoice) = Bolt11Invoice.fromString(ref)
