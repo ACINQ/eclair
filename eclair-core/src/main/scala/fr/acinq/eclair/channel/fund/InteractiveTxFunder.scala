@@ -376,7 +376,12 @@ private class InteractiveTxFunder(replyTo: ActorRef[InteractiveTxFunder.Response
             // Strip input witnesses to save space (there is a max size on txs due to lightning message limits).
             val txWithoutWitness = tx.copy(txIn = tx.txIn.map(_.copy(witness = ScriptWitness.empty)))
             if (canUseInput(txIn, txWithoutWitness)) {
-              Right(Input.Local(UInt64(0), txWithoutWitness, txIn.outPoint.index, txIn.sequence))
+              // We explicitly set nSequence instead of using the value chosen by bitcoind, which depends on its -walletrbf
+              // setting (and the fundrawtransaction option to override it is being removed from Bitcoin Core).
+              // BOLT 2 requires tx_add_input to use nSequence <= 0xfffffffd (BIP 125 opt-in RBF), and peers reject
+              // inputs that don't. We use 0xfffffffd, the highest allowed value: it signals RBF, doesn't enable a relative
+              // timelock (BIP 68 disable flag is set) and keeps nLockTime enforced (used for anti fee sniping).
+              Right(Input.Local(UInt64(0), txWithoutWitness, txIn.outPoint.index, 0xfffffffdL))
             } else {
               Left(UnusableInput(txIn.outPoint))
             }
