@@ -2748,6 +2748,26 @@ class InteractiveTxBuilderSpec extends TestKitBaseClass with AnyFunSuiteLike wit
     assert(contributions.outputs.count(_.isInstanceOf[Output.Local.Change]) == 1)
   }
 
+  test("bitcoind funds with non-replaceable inputs") {
+    // bitcoind decides whether wallet inputs signal RBF based on its -walletrbf setting: our inputs must always be
+    // replaceable, otherwise our peer will reject them.
+    val wallet = new SingleKeyOnChainWallet() {
+      override def fundTransaction(tx: Transaction, feeRate: FeeratePerKw, changePosition: Option[Int], externalInputsWeight: Map[OutPoint, Long], minInputConfirmations_opt: Option[Int], feeBudget_opt: Option[Satoshi])(implicit ec: ExecutionContext): Future[FundTransactionResponse] = {
+        super.fundTransaction(tx, feeRate, changePosition, externalInputsWeight, minInputConfirmations_opt, feeBudget_opt)(ec).map(funded => {
+          funded.copy(tx = funded.tx.copy(txIn = funded.tx.txIn.map(_.copy(sequence = 0xfffffffeL))))
+        })(ec)
+      }
+    }
+    val params = createFixtureParams(ChannelTypes.AnchorOutputsZeroFeeHtlcTx(), 100_000 sat, 0 sat, FeeratePerKw(5000 sat), 330 sat, 0)
+    val probe = TestProbe()
+    val funder = system.spawnAnonymous(InteractiveTxFunder(randomKey().publicKey, params.fundingParamsA, params.fundingPubkeyScript, FundingTx(params.commitFeerate, randomKey().publicKey, feeBudget_opt = None), wallet))
+    funder ! InteractiveTxFunder.FundTransaction(probe.ref)
+    val contributions = probe.expectMsgType[InteractiveTxFunder.FundingContributions]
+    val localInputs = contributions.inputs.collect { case i: Input.Local => i }
+    assert(localInputs.nonEmpty)
+    assert(localInputs.forall(_.sequence <= 0xfffffffdL))
+  }
+
   test("invalid funding contributions") {
     val probe = TestProbe()
     val wallet = new SingleKeyOnChainWallet()
