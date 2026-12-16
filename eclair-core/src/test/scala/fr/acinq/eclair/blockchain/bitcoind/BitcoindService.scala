@@ -249,7 +249,7 @@ trait BitcoindService extends Logging {
     val client = makeBitcoinCoreClient()
     val f = for {
       minFee <- client.mempoolMinFee()
-      funded <- client.fundTransaction(tx, minFee.perKw * 2, replaceable = true)
+      funded <- client.fundTransaction(tx, minFee.perKw * 2)
       signed <- client.signPsbt(new Psbt(funded.tx), funded.tx.txIn.indices, Nil)
       txid <- client.publishTransaction(signed.finalTx_opt.toOption.get)
       tx <- client.getTransaction(txid)

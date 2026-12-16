@@ -307,11 +307,11 @@ class NormalSplicesStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLik
   private class RepeatableWallet extends SingleKeyOnChainWallet {
     private val fundedTxs = collection.mutable.Map.empty[Transaction, FundTransactionResponse]
 
-    override def fundTransaction(tx: Transaction, feeRate: FeeratePerKw, replaceable: Boolean, changePosition: Option[Int], externalInputsWeight: Map[OutPoint, Long], minInputConfirmations_opt: Option[Int], feeBudget_opt: Option[Satoshi])(implicit ec: ExecutionContext): Future[FundTransactionResponse] = synchronized {
+    override def fundTransaction(tx: Transaction, feeRate: FeeratePerKw, changePosition: Option[Int], externalInputsWeight: Map[OutPoint, Long], minInputConfirmations_opt: Option[Int], feeBudget_opt: Option[Satoshi])(implicit ec: ExecutionContext): Future[FundTransactionResponse] = synchronized {
       fundedTxs.get(tx) match {
         case Some(response) => Future.successful(response)
         case None =>
-          val response = Await.result(super.fundTransaction(tx, feeRate, replaceable, changePosition, externalInputsWeight, minInputConfirmations_opt, feeBudget_opt), 10 seconds)
+          val response = Await.result(super.fundTransaction(tx, feeRate, changePosition, externalInputsWeight, minInputConfirmations_opt, feeBudget_opt), 10 seconds)
           fundedTxs += (tx -> response)
           Future.successful(response)
       }

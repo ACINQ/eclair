@@ -203,15 +203,14 @@ class BitcoinCoreClientSpec extends TestKitBaseClass with BitcoindService with A
       sender.expectMsg(true)
     }
     {
-      // we can control where the change output is inserted and opt-out of RBF.
+      // we can control where the change output is inserted.
       val txManyOutputs = Transaction(2, Nil, TxOut(410000 sat, Script.pay2wpkh(randomKey().publicKey)) :: TxOut(230000 sat, Script.pay2wpkh(randomKey().publicKey)) :: Nil, 0)
-      bitcoinClient.fundTransaction(txManyOutputs, TestConstants.feeratePerKw, replaceable = false, changePosition = Some(1)).pipeTo(sender.ref)
+      bitcoinClient.fundTransaction(txManyOutputs, TestConstants.feeratePerKw, changePosition = Some(1)).pipeTo(sender.ref)
       val fundTxResponse = sender.expectMsgType[FundTransactionResponse]
       assert(fundTxResponse.tx.txOut.size == 3)
       assert(fundTxResponse.changePosition.contains(1))
       assert(!Set(230000 sat, 410000 sat).contains(fundTxResponse.tx.txOut(1).amount))
       assert(Set(230000 sat, 410000 sat) == Set(fundTxResponse.tx.txOut.head.amount, fundTxResponse.tx.txOut.last.amount))
-      fundTxResponse.tx.txIn.foreach(txIn => assert(txIn.sequence == bitcoin.TxIn.SEQUENCE_FINAL - 1))
       bitcoinClient.rollback(fundTxResponse.tx).pipeTo(sender.ref)
       sender.expectMsg(true)
     }
@@ -234,6 +233,8 @@ class BitcoinCoreClientSpec extends TestKitBaseClass with BitcoindService with A
             })(ec)
             case _ => bitcoinClient.rpcClient.invoke(method, params: _*)(ec)
           }
+
+          override def invokeNamed(method: String, params: Map[String, Any])(implicit ec: ExecutionContext): Future[JValue] = bitcoinClient.rpcClient.invokeNamed(method, params)(ec)
         }
         new BitcoinCoreClient(badRpcClient, onChainKeyManager_opt = if (useEclairSigner) Some(onChainKeyManager) else None)
       }
@@ -740,7 +741,7 @@ class BitcoinCoreClientSpec extends TestKitBaseClass with BitcoindService with A
     //                          +------------+
     val commitTx = {
       val txNotFunded = Transaction(2, Nil, Seq(TxOut(100_000 sat, Script.pay2wpkh(priv.publicKey))), 0)
-      miner.fundTransaction(txNotFunded, FeeratePerKw(1000 sat), replaceable = true).pipeTo(sender.ref)
+      miner.fundTransaction(txNotFunded, FeeratePerKw(1000 sat)).pipeTo(sender.ref)
       signTransaction(miner, sender.expectMsgType[FundTransactionResponse].tx).pipeTo(sender.ref)
       val signedTx = sender.expectMsgType[SignTransactionResponse].tx
       miner.publishTransaction(signedTx).pipeTo(sender.ref)
@@ -777,7 +778,7 @@ class BitcoinCoreClientSpec extends TestKitBaseClass with BitcoindService with A
     val walletUtxos = sender.expectMsgType[Seq[Utxo]]
     assert(walletUtxos.exists(_.txid == walletInput1.txid))
     val txNotFunded = Transaction(2, Nil, Seq(TxOut(150_000 sat, Script.pay2wpkh(priv.publicKey))), 0)
-    wallet.fundTransaction(txNotFunded, FeeratePerKw(1000 sat), replaceable = true).pipeTo(sender.ref)
+    wallet.fundTransaction(txNotFunded, FeeratePerKw(1000 sat)).pipeTo(sender.ref)
     sender.expectMsgType[FundTransactionResponse]
   }
 
@@ -811,7 +812,7 @@ class BitcoinCoreClientSpec extends TestKitBaseClass with BitcoindService with A
     //                          +--------------+
     val commitTx = {
       val txNotFunded = Transaction(2, Nil, Seq(TxOut(100_000 sat, Script.pay2wpkh(priv.publicKey))), 0)
-      miner.fundTransaction(txNotFunded, FeeratePerKw(1000 sat), replaceable = true).pipeTo(sender.ref)
+      miner.fundTransaction(txNotFunded, FeeratePerKw(1000 sat)).pipeTo(sender.ref)
       signTransaction(miner, sender.expectMsgType[FundTransactionResponse].tx).pipeTo(sender.ref)
       val signedTx = sender.expectMsgType[SignTransactionResponse].tx
       miner.publishTransaction(signedTx).pipeTo(sender.ref)
@@ -848,7 +849,7 @@ class BitcoinCoreClientSpec extends TestKitBaseClass with BitcoindService with A
     val walletUtxos = sender.expectMsgType[Seq[Utxo]]
     assert(walletUtxos.exists(_.txid == walletInput1.txid))
     val txNotFunded = Transaction(2, Nil, Seq(TxOut(150_000 sat, Script.pay2wpkh(priv.publicKey))), 0)
-    wallet1.fundTransaction(txNotFunded, FeeratePerKw(1000 sat), replaceable = true).pipeTo(sender.ref)
+    wallet1.fundTransaction(txNotFunded, FeeratePerKw(1000 sat)).pipeTo(sender.ref)
     sender.expectMsgType[FundTransactionResponse]
   }
 
@@ -859,7 +860,7 @@ class BitcoinCoreClientSpec extends TestKitBaseClass with BitcoindService with A
     val bitcoinClient = makeBitcoinCoreClient()
 
     val txNotFunded = Transaction(2, Nil, Seq(TxOut(200_000 sat, Script.pay2wpkh(randomKey().publicKey))), 0)
-    bitcoinClient.fundTransaction(txNotFunded, FeeratePerByte(1 sat).perKw, replaceable = true).pipeTo(sender.ref)
+    bitcoinClient.fundTransaction(txNotFunded, FeeratePerByte(1 sat).perKw).pipeTo(sender.ref)
     val txFunded1 = sender.expectMsgType[FundTransactionResponse].tx
     assert(txFunded1.txIn.nonEmpty)
     bitcoinClient.signPsbt(new Psbt(txFunded1), txFunded1.txIn.indices, Nil).pipeTo(sender.ref)
@@ -872,7 +873,7 @@ class BitcoinCoreClientSpec extends TestKitBaseClass with BitcoindService with A
     sender.expectMsg(txFunded1.txIn.map(_.outPoint).toSet)
 
     // we double-spend the inputs, which unlocks them
-    bitcoinClient.fundTransaction(txFunded1, FeeratePerByte(5 sat).perKw, replaceable = true).pipeTo(sender.ref)
+    bitcoinClient.fundTransaction(txFunded1, FeeratePerByte(5 sat).perKw).pipeTo(sender.ref)
     val txFunded2 = sender.expectMsgType[FundTransactionResponse].tx
     assert(txFunded2.txid != txFunded1.txid)
     txFunded1.txIn.foreach(txIn => assert(txFunded2.txIn.map(_.outPoint).contains(txIn.outPoint)))
@@ -935,7 +936,7 @@ class BitcoinCoreClientSpec extends TestKitBaseClass with BitcoindService with A
     {
       // test #3: lock and unlock non-wallet inputs
       val txNotFunded = Transaction(2, Seq(TxIn(nonWalletUtxo, Nil, 0)), Seq(TxOut(250_000 sat, Script.pay2wpkh(randomKey().publicKey))), 0)
-      bitcoinClient.fundTransaction(txNotFunded, FeeratePerKw(1000 sat), replaceable = true, externalInputsWeight = Map(nonWalletUtxo -> 400L)).pipeTo(sender.ref)
+      bitcoinClient.fundTransaction(txNotFunded, FeeratePerKw(1000 sat), externalInputsWeight = Map(nonWalletUtxo -> 400L)).pipeTo(sender.ref)
       val fundedTx = sender.expectMsgType[FundTransactionResponse].tx
       assert(fundedTx.txIn.size > 1)
 
@@ -1848,7 +1849,7 @@ class BitcoinCoreClientSpec extends TestKitBaseClass with BitcoindService with A
     val fundingScript = Script.pay2wsh(fundingRedeemScript)
     val fundingUtxos = (1 to 2).map { _ =>
       val txNotFunded = Transaction(2, Nil, Seq(TxOut(500_000 sat, fundingScript)), 0)
-      miner.fundTransaction(txNotFunded, FeeratePerKw(2500 sat), replaceable = true).pipeTo(sender.ref)
+      miner.fundTransaction(txNotFunded, FeeratePerKw(2500 sat)).pipeTo(sender.ref)
       val fundedTx = sender.expectMsgType[FundTransactionResponse].tx
       signTransaction(miner, fundedTx).pipeTo(sender.ref)
       val signedTx = sender.expectMsgType[SignTransactionResponse].tx
@@ -1962,7 +1963,7 @@ class BitcoinCoreClientSpec extends TestKitBaseClass with BitcoindService with A
 
     // The wallet transactions have been evicted, but they must be kept inside the wallet and not be double-spent.
     val txNotFunded = Transaction(2, Nil, Seq(TxOut(50_000 sat, Script.pay2wpkh(randomKey().publicKey))), 0)
-    wallet.fundTransaction(txNotFunded, FeeratePerKw(5000 sat), replaceable = true).pipeTo(sender.ref)
+    wallet.fundTransaction(txNotFunded, FeeratePerKw(5000 sat)).pipeTo(sender.ref)
     assert(sender.expectMsgType[Failure].cause.getMessage.contains("Insufficient funds"))
     Seq(spliceTx, anchorTx).foreach { walletTx =>
       wallet.rpcClient.invoke("gettransaction", walletTx.txid).pipeTo(sender.ref)
@@ -2004,7 +2005,7 @@ class BitcoinCoreClientSpec extends TestKitBaseClass with BitcoindService with A
 
     // Wallet transaction are still kept inside the wallet and cannot be double-spent, even though they have been
     // permanently double-spent at their ancestors' level.
-    wallet.fundTransaction(txNotFunded, FeeratePerKw(5000 sat), replaceable = true).pipeTo(sender.ref)
+    wallet.fundTransaction(txNotFunded, FeeratePerKw(5000 sat)).pipeTo(sender.ref)
     assert(sender.expectMsgType[Failure].cause.getMessage.contains("Insufficient funds"))
     Seq(spliceTx, anchorTx).foreach { walletTx =>
       wallet.rpcClient.invoke("gettransaction", walletTx.txid).map(json => Transaction.read((json \ "hex").extract[String])).pipeTo(sender.ref)
@@ -2016,7 +2017,7 @@ class BitcoinCoreClientSpec extends TestKitBaseClass with BitcoindService with A
       wallet.abandon(walletTx.txid).pipeTo(sender.ref)
       sender.expectMsg(true)
     }
-    wallet.fundTransaction(txNotFunded, FeeratePerKw(5000 sat), replaceable = true).pipeTo(sender.ref)
+    wallet.fundTransaction(txNotFunded, FeeratePerKw(5000 sat)).pipeTo(sender.ref)
     sender.expectMsgType[FundTransactionResponse]
   }
 

@@ -2686,8 +2686,8 @@ class InteractiveTxBuilderSpec extends TestKitBaseClass with AnyFunSuiteLike wit
     // A malicious bitcoind selects inputs worth much more than what the transaction needs and doesn't add a change
     // output: the difference would be paid to miners.
     val wallet = new SingleKeyOnChainWallet() {
-      override def fundTransaction(tx: Transaction, feeRate: FeeratePerKw, replaceable: Boolean, changePosition: Option[Int], externalInputsWeight: Map[OutPoint, Long], minInputConfirmations_opt: Option[Int], feeBudget_opt: Option[Satoshi])(implicit ec: ExecutionContext): Future[FundTransactionResponse] = {
-        super.fundTransaction(tx, feeRate, replaceable, changePosition, externalInputsWeight, minInputConfirmations_opt, feeBudget_opt)(ec).map(funded => {
+      override def fundTransaction(tx: Transaction, feeRate: FeeratePerKw, changePosition: Option[Int], externalInputsWeight: Map[OutPoint, Long], minInputConfirmations_opt: Option[Int], feeBudget_opt: Option[Satoshi])(implicit ec: ExecutionContext): Future[FundTransactionResponse] = {
+        super.fundTransaction(tx, feeRate, changePosition, externalInputsWeight, minInputConfirmations_opt, feeBudget_opt)(ec).map(funded => {
           val excessiveFee = funded.fee + funded.tx.txOut.last.amount
           funded.copy(tx = funded.tx.copy(txOut = funded.tx.txOut.dropRight(1)), fee = excessiveFee, changePosition = None)
         })(ec)
@@ -2705,8 +2705,8 @@ class InteractiveTxBuilderSpec extends TestKitBaseClass with AnyFunSuiteLike wit
     // expected fee, but since we rebuild the funding output from the expected amount, the difference would be paid to
     // miners.
     val wallet = new SingleKeyOnChainWallet() {
-      override def fundTransaction(tx: Transaction, feeRate: FeeratePerKw, replaceable: Boolean, changePosition: Option[Int], externalInputsWeight: Map[OutPoint, Long], minInputConfirmations_opt: Option[Int], feeBudget_opt: Option[Satoshi])(implicit ec: ExecutionContext): Future[FundTransactionResponse] = {
-        super.fundTransaction(tx, feeRate, replaceable, changePosition, externalInputsWeight, minInputConfirmations_opt, feeBudget_opt)(ec).map(funded => {
+      override def fundTransaction(tx: Transaction, feeRate: FeeratePerKw, changePosition: Option[Int], externalInputsWeight: Map[OutPoint, Long], minInputConfirmations_opt: Option[Int], feeBudget_opt: Option[Satoshi])(implicit ec: ExecutionContext): Future[FundTransactionResponse] = {
+        super.fundTransaction(tx, feeRate, changePosition, externalInputsWeight, minInputConfirmations_opt, feeBudget_opt)(ec).map(funded => {
           val fundingOutput = funded.tx.txOut.head
           val changeOutput = funded.tx.txOut.last
           val txOut = Seq(fundingOutput.copy(amount = fundingOutput.amount + 50_000.sat), changeOutput.copy(amount = changeOutput.amount - 50_000.sat))
@@ -2729,8 +2729,8 @@ class InteractiveTxBuilderSpec extends TestKitBaseClass with AnyFunSuiteLike wit
     // miners, and an out-of-bounds position must not crash the funder.
     Seq(0, 1, 3).foreach(invalidChangePosition => {
       val wallet = new SingleKeyOnChainWallet() {
-        override def fundTransaction(tx: Transaction, feeRate: FeeratePerKw, replaceable: Boolean, changePosition: Option[Int], externalInputsWeight: Map[OutPoint, Long], minInputConfirmations_opt: Option[Int], feeBudget_opt: Option[Satoshi])(implicit ec: ExecutionContext): Future[FundTransactionResponse] = {
-          super.fundTransaction(tx, feeRate, replaceable, changePosition, externalInputsWeight, minInputConfirmations_opt, feeBudget_opt)(ec).map(_.copy(changePosition = Some(invalidChangePosition)))(ec)
+        override def fundTransaction(tx: Transaction, feeRate: FeeratePerKw, changePosition: Option[Int], externalInputsWeight: Map[OutPoint, Long], minInputConfirmations_opt: Option[Int], feeBudget_opt: Option[Satoshi])(implicit ec: ExecutionContext): Future[FundTransactionResponse] = {
+          super.fundTransaction(tx, feeRate, changePosition, externalInputsWeight, minInputConfirmations_opt, feeBudget_opt)(ec).map(_.copy(changePosition = Some(invalidChangePosition)))(ec)
         }
       }
       val probe = TestProbe()
