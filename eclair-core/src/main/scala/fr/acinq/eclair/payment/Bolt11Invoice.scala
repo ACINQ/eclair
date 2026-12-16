@@ -47,7 +47,8 @@ case class Bolt11Invoice(prefix: String, amount_opt: Option[MilliSatoshi], creat
   require(tags.collect { case _: Bolt11Invoice.PaymentHash => }.size == 1, "there must be exactly one payment hash tag")
   require(tags.collect { case Bolt11Invoice.Description(_) | Bolt11Invoice.DescriptionHash(_) => }.size == 1, "there must be exactly one description tag or one description hash tag")
   require(tags.collect { case _: Bolt11Invoice.PaymentSecret => }.size == 1, "there must be exactly one payment secret tag")
-  require(tags.collect { case f: Bolt11Invoice.FallbackAddress => Try(FallbackAddress(Bolt11Invoice.FallbackAddress.toAddress(f, prefix))) }.forall(_.isSuccess), "invalid fallback address")
+  // BOLT 11: a reader MUST skip `f` fields that use an unknown version (19-31). Known versions must still be valid addresses.
+  require(tags.collect { case f: Bolt11Invoice.FallbackAddress if Bolt11Invoice.FallbackAddress.isKnownVersion(f.version) => Try(FallbackAddress(Bolt11Invoice.FallbackAddress.toAddress(f, prefix))) }.forall(_.isSuccess), "invalid fallback address")
   require(Features.validateFeatureGraph(features).isEmpty, Features.validateFeatureGraph(features).map(_.message))
 
   lazy val paymentHash: ByteVector32 = tags.collectFirst { case p: Bolt11Invoice.PaymentHash => p.hash }.get
@@ -62,8 +63,8 @@ case class Bolt11Invoice(prefix: String, amount_opt: Option[MilliSatoshi], creat
   /** Metadata about the payment (see option_payment_metadata). */
   lazy val paymentMetadata: Option[ByteVector] = tags.collectFirst { case m: Bolt11Invoice.PaymentMetadata => m.data }
 
-  /** Fallback on-chain address (if any). It could be a script address, pubkey address, etc. */
-  def fallbackAddress(): Option[String] = tags.collectFirst { case f: Bolt11Invoice.FallbackAddress => Bolt11Invoice.FallbackAddress.toAddress(f, prefix) }
+  /** Fallback on-chain address (if any). It could be a script address, pubkey address, etc. Unknown versions are skipped. */
+  def fallbackAddress(): Option[String] = tags.collectFirst { case f: Bolt11Invoice.FallbackAddress if Bolt11Invoice.FallbackAddress.isKnownVersion(f.version) => Bolt11Invoice.FallbackAddress.toAddress(f, prefix) }
 
   lazy val routingInfo: Seq[Seq[ExtraHop]] = tags.collect { case t: RoutingInfo => t.path }
   lazy val extraEdges: Seq[Invoice.ExtraEdge] = routingInfo.flatMap(path => toExtraEdges(path, nodeId))
@@ -243,6 +244,12 @@ object Bolt11Invoice {
   case class FallbackAddress(version: Byte, data: ByteVector) extends TaggedField
 
   object FallbackAddress {
+    /**
+     * Versions 0-16 are witness versions, 17 is P2PKH and 18 is P2SH.
+     * BOLT 11 says readers must ignore versions 19-31.
+     */
+    def isKnownVersion(version: Byte): Boolean = (version & 0xff) <= 18
+
     /**
      * @param address valid base58 or bech32 address
      * @return a FallbackAddressTag instance
