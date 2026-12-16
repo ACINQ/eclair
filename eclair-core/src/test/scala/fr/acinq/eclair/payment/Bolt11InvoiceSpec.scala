@@ -448,7 +448,8 @@ class Bolt11InvoiceSpec extends AnyFunSuite {
   }
 
   test("ignore hash tags with invalid length") {
-    // Bolt11: A reader: MUST skip over p, h, s or n fields that do NOT have data_lengths of 52, 52, 52 or 53, respectively.
+    // The field codec still represents p, h, s and n values whose data_length is not 52, 52, 52 or 53.
+    // fromString must reject an invoice that contains such a field.
     def bits(i: Int) = BitVector.fill(i * 5)(high = false)
 
     val inputs = Map(
@@ -469,6 +470,22 @@ class Bolt11InvoiceSpec extends AnyFunSuite {
       val encoded = Codecs.taggedFieldCodec.encode(value).require
       assert(encoded == data)
     }
+  }
+
+  test("reject p, h or s fields with an invalid length") {
+    // BOLT 11 example "Please send $3 for a cup of coffee to the same peer, within one minute".
+    val cupOfCoffee: Bolt11Invoice = Bolt11Invoice.fromString("lnbc2500u1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq5xysxxatsyp3k7enxv4jsxqzpu9qrsgquk0rl77nj30yxdy8j9vdx85fkpmdla2087ne0xh8nhedh8w27kyke0lp53ut353s06fv3qfegext0eh0ymjpf39tuven09sam30g4vgpfna3rh").get
+
+    // Bolt11: a reader MUST fail an invoice whose p, h, s or n field does not have the correct length.
+    def groups(i: Int) = BitVector.fill(i * 5)(high = false)
+    val wrongLength = List(InvalidTag23(groups(51)), InvalidTag1(groups(51)), InvalidTag16(groups(51)), UnknownTag19(groups(52)))
+    for (bad <- wrongLength) {
+      val invoice = cupOfCoffee.copy(tags = cupOfCoffee.tags :+ bad).sign(priv)
+      assert(Bolt11Invoice.fromString(invoice.toString).isFailure)
+    }
+    // A 53-group n field has the length BOLT 11 requires and is still accepted.
+    val validNodeId = cupOfCoffee.copy(tags = cupOfCoffee.tags :+ UnknownTag19(groups(53))).sign(priv)
+    assert(Bolt11Invoice.fromString(validNodeId.toString).isSuccess)
   }
 
   test("accept uppercase invoices") {
