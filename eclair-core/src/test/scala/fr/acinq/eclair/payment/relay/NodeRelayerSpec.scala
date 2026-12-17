@@ -335,6 +335,23 @@ class NodeRelayerSpec extends ScalaTestWithActorTestKit(ConfigFactory.load("appl
     register.expectNoMessage(100 millis)
   }
 
+  test("fail to relay when outgoing expiry is far above incoming expiry") { f =>
+    import f._
+
+    // The difference between those expiries doesn't fit in an int32.
+    val expiryIn = CltvExpiry(500000)
+    val expiryOut = CltvExpiry(4_294_000_000L)
+    val p = createValidIncomingPacket(2000000 msat, 2000000 msat, expiryIn, 1000000 msat, expiryOut, TimestampMilli.now())
+    val (nodeRelayer, _) = f.createNodeRelay(p)
+    nodeRelayer ! NodeRelay.Relay(p, randomKey().publicKey, 0.01)
+
+    val fwd = register.expectMessageType[Register.Forward[CMD_FAIL_HTLC]]
+    assert(fwd.channelId == p.add.channelId)
+    assert(fwd.message == CMD_FAIL_HTLC(p.add.id, FailureReason.LocalFailure(TrampolineExpiryTooSoon()), Some(FailureAttributionData(p.receivedAt, Some(p.receivedAt))), commit = true))
+
+    register.expectNoMessage(100 millis)
+  }
+
   test("fail to relay when final expiry is below chain height") { f =>
     import f._
 
