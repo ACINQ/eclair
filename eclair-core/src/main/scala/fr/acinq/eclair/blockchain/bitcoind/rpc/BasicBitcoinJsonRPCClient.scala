@@ -54,6 +54,11 @@ class BasicBitcoinJsonRPCClient(override val chainHash: BlockHash, rpcAuthMethod
     invoke(Seq(request)).map(l => jsonResponse2Exception(l.head).result)
   }
 
+  override def invokeNamed(method: String, params: Map[String, Any])(implicit ec: ExecutionContext): Future[JValue] = {
+    val request = JsonRPCRequest(id = JsonRPCRequest.nextRequestId(), method = method, params = params)
+    invoke(Seq(request)).map(l => jsonResponse2Exception(l.head).result)
+  }
+
   private def jsonResponse2Exception(jsonRPCResponse: JsonRPCResponse): JsonRPCResponse = jsonRPCResponse match {
     case JsonRPCResponse(_, Some(error), _) => throw JsonRPCError(error)
     case o => o

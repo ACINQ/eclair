@@ -971,16 +971,18 @@ class PostRestartHtlcCleanerSpec extends TestKitBaseClass with FixtureAnyFunSuit
     sender.send(relayer, local.fails(1))
     assert(nodeParams.db.payments.getOutgoingPayment(local.childIds.head).get.status.isInstanceOf[OutgoingPaymentStatus.Succeeded])
     assert(nodeParams.db.payments.getOutgoingPayment(local.childIds(1)).get.status.isInstanceOf[OutgoingPaymentStatus.Failed])
+    // The cleaner still relays preimages for HTLCs we relayed before the restart.
+    // Since the relayer forwards settlements to the cleaner in order, this also ensures that the cleaner has processed
+    // the replayed settlements above before we check its state below.
+    sender.send(relayer, buildForwardFulfill(relayed.downstream, relayed.upstream, preimage1))
+    register.expectMsg(Register.Forward(null, relayed.upstream.originChannelId, CMD_FULFILL_HTLC(relayed.upstream.originHtlcId, preimage1, None, None, commit = true)))
+
     // The replayed HTLCs are settled: the cleaner doesn't wait for them anymore.
     sender.send(postRestart, PostRestartHtlcCleaner.GetBrokenHtlcs)
     val relayedOut = sender.expectMsgType[PostRestartHtlcCleaner.BrokenHtlcs].relayedOut
     assert(!relayedOut.contains(Origin.Cold(Upstream.Local(local.childIds.head))))
     assert(!relayedOut.contains(Origin.Cold(Upstream.Local(local.childIds(1)))))
     assert(relayedOut.contains(Origin.Cold(Upstream.Local(local.childIds(2)))))
-
-    // The cleaner still relays preimages for HTLCs we relayed before the restart.
-    sender.send(relayer, buildForwardFulfill(relayed.downstream, relayed.upstream, preimage1))
-    register.expectMsg(Register.Forward(null, relayed.upstream.originChannelId, CMD_FULFILL_HTLC(relayed.upstream.originHtlcId, preimage1, None, None, commit = true)))
   }
 }
 

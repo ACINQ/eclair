@@ -650,6 +650,8 @@ private class InteractiveTxBuilder(replyTo: ActorRef[InteractiveTxBuilder.Respon
       Left(DuplicateSerialId(fundingParams.channelId, addOutput.serialId))
     } else if (addOutput.amount < fundingParams.dustLimit) {
       Left(OutputBelowDust(fundingParams.channelId, addOutput.serialId, addOutput.amount, fundingParams.dustLimit))
+    } else if (addOutput.amount > MilliSatoshi.MaxMoney.truncateToSatoshi) {
+      Left(OutputAboveMaxMoney(fundingParams.channelId, addOutput.serialId, addOutput.amount))
     } else if (addOutput.pubkeyScript == fundingPubkeyScript && addOutput.amount != fundingParams.fundingAmount) {
       Left(InvalidSharedOutputAmount(fundingParams.channelId, addOutput.serialId, addOutput.amount, fundingParams.fundingAmount))
     } else if (!MutualClose.isValidFinalScriptPubkey(addOutput.pubkeyScript, allowAnySegwit = true, allowOpReturn = false)) {
@@ -893,6 +895,13 @@ private class InteractiveTxBuilder(replyTo: ActorRef[InteractiveTxBuilder.Respon
 
     val sharedTx = SharedTransaction(sharedInput_opt, sharedOutput, localInputs.toList, remoteInputs.toList, localOutputs.toList, remoteOutputs.toList, fundingParams.lockTime)
     val tx = sharedTx.buildUnsignedTx()
+    // Our peer may add inputs (with an arbitrary previous transaction) and outputs whose total amount is above the maximum
+    // amount of bitcoin, which would make our (millisatoshi) amount checks below overflow: we sum them without overflow.
+    val maxMoney = BigInt(MilliSatoshi.MaxMoney.truncateToSatoshi.toLong)
+    if (sharedTx.spentOutputs.map(o => BigInt(o.amount.toLong)).sum > maxMoney || tx.txOut.map(o => BigInt(o.amount.toLong)).sum > maxMoney) {
+      log.warn("invalid interactive tx: total input or output amount is above max money")
+      return Left(InvalidCompleteInteractiveTx(fundingParams.channelId, "amount above max money"))
+    }
     if (sharedTx.localAmountIn < sharedTx.localAmountOut || sharedTx.remoteAmountIn < sharedTx.remoteAmountOut) {
       log.warn("invalid interactive tx: input amount is too small (localIn={}, localOut={}, remoteIn={}, remoteOut={})", sharedTx.localAmountIn, sharedTx.localAmountOut, sharedTx.remoteAmountIn, sharedTx.remoteAmountOut)
       return Left(InvalidCompleteInteractiveTx(fundingParams.channelId, "input amount is too small to cover outputs"))

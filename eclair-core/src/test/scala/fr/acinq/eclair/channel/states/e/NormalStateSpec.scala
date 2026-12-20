@@ -656,10 +656,10 @@ class NormalStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with 
   test("recv UpdateAddHtlc (insufficient funds)") { f =>
     import f._
     val tx = bob.signCommitTx()
-    val htlc = UpdateAddHtlc(ByteVector32.Zeroes, 0, MilliSatoshi(Long.MaxValue), randomBytes32(), CltvExpiryDelta(144).toCltvExpiry(currentBlockHeight), TestConstants.emptyOnionPacket, None, accountable = false, None)
+    val htlc = UpdateAddHtlc(ByteVector32.Zeroes, 0, 1_000_000_000 msat, randomBytes32(), CltvExpiryDelta(144).toCltvExpiry(currentBlockHeight), TestConstants.emptyOnionPacket, None, accountable = false, None)
     alice2bob.forward(bob, htlc)
     val error = bob2alice.expectMsgType[Error]
-    assert(new String(error.data.toArray) == InsufficientFunds(channelId(bob), amount = MilliSatoshi(Long.MaxValue), missing = 9223372036078675L sat, reserve = 20000 sat, fees = 3900 sat).getMessage)
+    assert(new String(error.data.toArray) == InsufficientFunds(channelId(bob), amount = 1_000_000_000 msat, missing = 223_900 sat, reserve = 20000 sat, fees = 3900 sat).getMessage)
     awaitCond(bob.stateName == CLOSING)
     // channel should be advertised as down
     assert(channelUpdateListener.expectMsgType[LocalChannelDown].channelId == bob.stateData.asInstanceOf[DATA_CLOSING].channelId)
@@ -716,6 +716,21 @@ class NormalStateSpec extends TestKitBaseClass with FixtureAnyFunSuiteLike with 
     bob2blockchain.expectReplaceableTxPublished[ClaimLocalAnchorTx]
     bob2blockchain.expectFinalTxPublished("local-main-delayed")
     bob2blockchain.expectWatchTxConfirmed(tx.txid)
+  }
+
+  test("recv UpdateAddHtlc (amount overflow)") { f =>
+    import f._
+    val tx = bob.signCommitTx()
+    // Alice has 800 000 sat, her reserve is 20 000 sat and she pays the commit tx fees (3 900 sat with one htlc, 4 330 sat with two htlcs).
+    // The first htlc leaves her with exactly her reserve and the commit tx fees.
+    alice2bob.forward(bob, UpdateAddHtlc(ByteVector32.Zeroes, 0, 776_100_000 msat, randomBytes32(), CltvExpiryDelta(144).toCltvExpiry(currentBlockHeight), TestConstants.emptyOnionPacket, None, accountable = false, None))
+    bob2alice.expectNoMessage(100 millis)
+    // The second htlc would make the balance and in-flight checks overflow if we didn't reject it upfront.
+    alice2bob.forward(bob, UpdateAddHtlc(ByteVector32.Zeroes, 1, MilliSatoshi(Long.MaxValue), randomBytes32(), CltvExpiryDelta(144).toCltvExpiry(currentBlockHeight), TestConstants.emptyOnionPacket, None, accountable = false, None))
+    val error = bob2alice.expectMsgType[Error]
+    assert(new String(error.data.toArray) == HtlcValueTooHighInFlight(channelId(bob), maximum = UInt64(MilliSatoshi.MaxMoney.toLong), actual = MilliSatoshi(Long.MaxValue)).getMessage)
+    awaitCond(bob.stateName == CLOSING)
+    bob2blockchain.expectFinalTxPublished(tx.txid)
   }
 
   test("recv UpdateAddHtlc (over max inflight htlc value)", Tag(ChannelStateTestsTags.AliceLowMaxHtlcValueInFlight)) { f =>

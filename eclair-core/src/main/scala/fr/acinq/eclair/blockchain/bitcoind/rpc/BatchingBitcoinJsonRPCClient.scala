@@ -37,7 +37,11 @@ class BatchingBitcoinJsonRPCClient(rpcClient: BasicBitcoinJsonRPCClient)(implici
 
   private val batchingClient = system.actorOf(Props(new BatchingClient(rpcClient)), name = "batching-client")
 
-  override def invoke(method: String, params: Any*)(implicit ec: ExecutionContext): Future[JsonAST.JValue] = {
+  override def invoke(method: String, params: Any*)(implicit ec: ExecutionContext): Future[JsonAST.JValue] = send(method, params)
+
+  override def invokeNamed(method: String, params: Map[String, Any])(implicit ec: ExecutionContext): Future[JsonAST.JValue] = send(method, params)
+
+  private def send(method: String, params: Any): Future[JsonAST.JValue] = {
     KamonExt.timeFuture(Metrics.RpcBatchInvokeDuration.withoutTags()) {
       val request = JsonRPCRequest(id = JsonRPCRequest.nextRequestId(), method = method, params = params)
       (batchingClient ? request).mapTo[JsonAST.JValue]

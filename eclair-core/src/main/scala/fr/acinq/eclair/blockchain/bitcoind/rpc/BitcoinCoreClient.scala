@@ -86,7 +86,7 @@ class BitcoinCoreClient(val rpcClient: BitcoinJsonRPCClient, val lockUtxos: Bool
 
   /** Get the number of confirmations of a given transaction. */
   def getTxConfirmations(txid: TxId)(implicit ec: ExecutionContext): Future[Option[Int]] =
-    rpcClient.invoke("getrawtransaction", txid, 1 /* verbose output is needed to get the number of confirmations */)
+    rpcClient.invokeNamed("getrawtransaction", Map("txid" -> txid, "verbosity" -> 1)) // verbose output is needed to get the number of confirmations
       .flatMap(json => {
         json \ "txid" match {
           case JString(txid1) if TxId.fromValidHex(txid1) != txid => Future.failed(new RuntimeException(s"received transaction doesn't match the request: $txid1 != $txid"))
@@ -99,7 +99,7 @@ class BitcoinCoreClient(val rpcClient: BitcoinJsonRPCClient, val lockUtxos: Bool
 
   /** Get the hash of the block containing a given transaction. */
   private def getTxBlockId(txid: TxId)(implicit ec: ExecutionContext): Future[Option[BlockId]] =
-    rpcClient.invoke("getrawtransaction", txid, 1 /* verbose output is needed to get the block hash */)
+    rpcClient.invokeNamed("getrawtransaction", Map("txid" -> txid, "verbosity" -> 1)) // verbose output is needed to get the block hash
       .map(json => (json \ "blockhash").extractOpt[String].map(b => BlockId(ByteVector32.fromValidHex(b))))
       .recover {
         case t: JsonRPCError if t.error.code == -5 => None // Invalid or non-wallet transaction id (code: -5)
@@ -128,7 +128,7 @@ class BitcoinCoreClient(val rpcClient: BitcoinJsonRPCClient, val lockUtxos: Bool
    */
   def isTransactionOutputSpendable(txid: TxId, outputIndex: Int, includeMempool: Boolean)(implicit ec: ExecutionContext): Future[Boolean] =
     for {
-      json <- rpcClient.invoke("gettxout", txid, outputIndex, includeMempool)
+      json <- rpcClient.invokeNamed("gettxout", Map("txid" -> txid, "n" -> outputIndex, "include_mempool" -> includeMempool))
     } yield json != JNull
 
   /**
@@ -219,7 +219,7 @@ class BitcoinCoreClient(val rpcClient: BitcoinJsonRPCClient, val lockUtxos: Bool
     } yield res
   }
 
-  def listTransactions(count: Int, skip: Int)(implicit ec: ExecutionContext): Future[List[WalletTx]] = rpcClient.invoke("listtransactions", "*", count, skip).map {
+  def listTransactions(count: Int, skip: Int)(implicit ec: ExecutionContext): Future[List[WalletTx]] = rpcClient.invokeNamed("listtransactions", Map("count" -> count, "skip" -> skip)).map {
     case JArray(txs) => txs.map(tx => {
       val JString(address) = tx \ "address"
       val JDecimal(amount) = tx \ "amount"
@@ -275,10 +275,9 @@ class BitcoinCoreClient(val rpcClient: BitcoinJsonRPCClient, val lockUtxos: Bool
     })
   }
 
-  def fundTransaction(tx: Transaction, feeRate: FeeratePerKw, replaceable: Boolean = true, changePosition: Option[Int] = None, externalInputsWeight: Map[OutPoint, Long] = Map.empty, minInputConfirmations_opt: Option[Int] = None, feeBudget_opt: Option[Satoshi] = None)(implicit ec: ExecutionContext): Future[FundTransactionResponse] = {
+  def fundTransaction(tx: Transaction, feeRate: FeeratePerKw, changePosition: Option[Int] = None, externalInputsWeight: Map[OutPoint, Long] = Map.empty, minInputConfirmations_opt: Option[Int] = None, feeBudget_opt: Option[Satoshi] = None)(implicit ec: ExecutionContext): Future[FundTransactionResponse] = {
     val options = FundTransactionOptions(
       feeRate = BigDecimal(feeRate.perKB.toLong).bigDecimal.scaleByPowerOfTen(-8),
-      replaceable = replaceable,
       // We must either *always* lock inputs selected for funding or *never* lock them, otherwise locking wouldn't work
       // at all, as the following scenario highlights:
       //  - we fund a transaction for which we don't lock utxos
@@ -309,8 +308,8 @@ class BitcoinCoreClient(val rpcClient: BitcoinJsonRPCClient, val lockUtxos: Bool
       case _ => return Future.failed(new IllegalArgumentException(s"invalid sighash flag $sighashType"))
     }
     val encoded = Base64.getEncoder.encodeToString(Psbt.write(psbt).toByteArray)
-    val params = Seq(encoded, sign) ++ sighash.toSeq
-    rpcClient.invoke("walletprocesspsbt", params: _*).map(json => {
+    val params = Map("psbt" -> encoded, "sign" -> sign) ++ sighash.map(s => "sighashtype" -> s)
+    rpcClient.invokeNamed("walletprocesspsbt", params).map(json => {
       val JString(base64) = json \ "psbt"
       val JBool(complete) = json \ "complete"
       val decoded = Psbt.read(Base64.getDecoder.decode(base64))
@@ -570,7 +569,7 @@ class BitcoinCoreClient(val rpcClient: BitcoinJsonRPCClient, val lockUtxos: Bool
     val futures = outPoints
       .map(outPoint => OutpointArg(outPoint.txid, outPoint.index))
       .map(utxo => rpcClient
-        .invoke("lockunspent", true, List(utxo))
+        .invokeNamed("lockunspent", Map("unlock" -> true, "transactions" -> List(utxo)))
         .mapTo[JBool]
         .transformWith {
           case Success(JBool(result)) => Future.successful(result)
@@ -619,8 +618,7 @@ class BitcoinCoreClient(val rpcClient: BitcoinJsonRPCClient, val lockUtxos: Bool
    * @return a new receive address
    */
   def getReceiveAddress(addressType_opt: Option[AddressType] = None)(implicit ec: ExecutionContext): Future[String] = for {
-    // The first (unused) argument is the address label.
-    JString(address) <- rpcClient.invoke("getnewaddress", "", addressType_opt.map(_.bitcoinCoreName))
+    JString(address) <- rpcClient.invokeNamed("getnewaddress", addressType_opt.map(t => "address_type" -> t.bitcoinCoreName).toMap)
     verifiedAddress <- verifyAddress(address)
   } yield verifiedAddress
 
@@ -648,7 +646,7 @@ class BitcoinCoreClient(val rpcClient: BitcoinJsonRPCClient, val lockUtxos: Bool
   }
 
   def getChangeAddress(addressType_opt: Option[AddressType] = None)(implicit ec: ExecutionContext): Future[String] = for {
-    JString(address) <- rpcClient.invoke("getrawchangeaddress", addressType_opt.map(_.bitcoinCoreName))
+    JString(address) <- rpcClient.invokeNamed("getrawchangeaddress", addressType_opt.map(t => "address_type" -> t.bitcoinCoreName).toMap)
     verifiedAddress <- verifyAddress(address)
   } yield verifiedAddress
 
@@ -682,7 +680,7 @@ class BitcoinCoreClient(val rpcClient: BitcoinJsonRPCClient, val lockUtxos: Bool
     val theirOutput = TxOut(amount, pubkeyScript)
     val tx = Transaction(version = 2, txIn = Nil, txOut = theirOutput :: Nil, lockTime = 0)
     for {
-      fundedTx <- fundTransaction(tx, feeratePerKw, replaceable = true)
+      fundedTx <- fundTransaction(tx, feeratePerKw)
       lockedOutputs = fundedTx.tx.txIn.map(_.outPoint)
       theirOutputPos = fundedTx.tx.txOut.indexOf(theirOutput)
       _ = require(theirOutputPos >= 0, s"bitcoin core didn't fund the transaction we requested (output sending $amount to $pubkeyScript is missing): bitcoin core may be malicious")
@@ -701,15 +699,12 @@ class BitcoinCoreClient(val rpcClient: BitcoinJsonRPCClient, val lockUtxos: Bool
 
   /** Calls Bitcoin Core's sendtoaddress RPC call directly. Will fail if wallet is using an external signer. */
   def sendToAddress(address: String, amount: Satoshi, confirmationTarget: Long)(implicit ec: ExecutionContext): Future[TxId] = {
-    rpcClient.invoke(
-      "sendtoaddress",
-      address,
-      amount.toBtc.toBigDecimal,
-      "sent via eclair",
-      "",
-      false, // subtractfeefromamount
-      true, // replaceable
-      confirmationTarget).collect {
+    rpcClient.invokeNamed("sendtoaddress", Map(
+      "address" -> address,
+      "amount" -> amount.toBtc.toBigDecimal,
+      "comment" -> "sent via eclair",
+      "conf_target" -> confirmationTarget
+    )).collect {
       case JString(txid) => TxId.fromValidHex(txid)
     }
   }
@@ -767,7 +762,7 @@ class BitcoinCoreClient(val rpcClient: BitcoinJsonRPCClient, val lockUtxos: Bool
   }
 
   def getBlock(blockId: BlockId)(implicit ec: ExecutionContext): Future[Block] = {
-    rpcClient.invoke("getblock", blockId.toString(), 0)
+    rpcClient.invokeNamed("getblock", Map("blockhash" -> blockId.toString(), "verbosity" -> 0))
       .collect { case JString(raw) => Block.read(raw) }
       .flatMap {
         case block if KotlinUtils.kmp2scala(block.blockId) != blockId => Future.failed(new IllegalArgumentException(s"invalid block returned by bitcoind: we requested $blockId, we got ${block.blockId}"))
@@ -796,7 +791,7 @@ class BitcoinCoreClient(val rpcClient: BitcoinJsonRPCClient, val lockUtxos: Bool
     case t: Throwable => ValidateResult(c, Left(t))
   }
 
-  def listUnspent()(implicit ec: ExecutionContext): Future[Seq[Utxo]] = rpcClient.invoke("listunspent", /* minconf */ 0).collect {
+  def listUnspent()(implicit ec: ExecutionContext): Future[Seq[Utxo]] = rpcClient.invokeNamed("listunspent", Map("minconf" -> 0)).collect {
     case JArray(values) => values.map(utxo => {
       val JInt(vout) = utxo \ "vout"
       val ancestorcount = utxo \ "ancestorcount" match {
@@ -837,7 +832,7 @@ object BitcoinCoreClient {
     def apply(outPoint: OutPoint, weight: Long): InputWeight = InputWeight(outPoint.txid.value.toHex, outPoint.index, weight)
   }
 
-  case class FundTransactionOptions(feeRate: BigDecimal, replaceable: Boolean, lockUnspents: Boolean, changePosition: Option[Int], minconf: Option[Int], input_weights: Option[Seq[InputWeight]])
+  case class FundTransactionOptions(feeRate: BigDecimal, lockUnspents: Boolean, changePosition: Option[Int], minconf: Option[Int], input_weights: Option[Seq[InputWeight]])
 
   /**
    * Information about a transaction currently in the mempool.

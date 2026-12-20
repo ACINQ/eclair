@@ -1001,6 +1001,12 @@ case class Commitments(channelParams: ChannelParams,
       return Left(HtlcValueTooSmall(channelId, minimum = htlcMinimum, actual = add.amountMsat))
     }
 
+    // Our balance and in-flight checks (see canReceiveAdd) could overflow with amounts close to Long.MaxValue.
+    // Rejecting amounts above the maximum amount of bitcoin ensures that they don't.
+    if (add.amountMsat > MilliSatoshi.MaxMoney) {
+      return Left(HtlcValueTooHighInFlight(channelId, maximum = UInt64(MilliSatoshi.MaxMoney.toLong), actual = add.amountMsat))
+    }
+
     val changes1 = changes.addRemoteProposal(add).copy(remoteNextHtlcId = changes.remoteNextHtlcId + 1)
     // we verify that this htlc is allowed in every active commitment
     active.map(_.canReceiveAdd(add.amountMsat, channelParams, changes1))

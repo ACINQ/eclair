@@ -2686,8 +2686,8 @@ class InteractiveTxBuilderSpec extends TestKitBaseClass with AnyFunSuiteLike wit
     // A malicious bitcoind selects inputs worth much more than what the transaction needs and doesn't add a change
     // output: the difference would be paid to miners.
     val wallet = new SingleKeyOnChainWallet() {
-      override def fundTransaction(tx: Transaction, feeRate: FeeratePerKw, replaceable: Boolean, changePosition: Option[Int], externalInputsWeight: Map[OutPoint, Long], minInputConfirmations_opt: Option[Int], feeBudget_opt: Option[Satoshi])(implicit ec: ExecutionContext): Future[FundTransactionResponse] = {
-        super.fundTransaction(tx, feeRate, replaceable, changePosition, externalInputsWeight, minInputConfirmations_opt, feeBudget_opt)(ec).map(funded => {
+      override def fundTransaction(tx: Transaction, feeRate: FeeratePerKw, changePosition: Option[Int], externalInputsWeight: Map[OutPoint, Long], minInputConfirmations_opt: Option[Int], feeBudget_opt: Option[Satoshi])(implicit ec: ExecutionContext): Future[FundTransactionResponse] = {
+        super.fundTransaction(tx, feeRate, changePosition, externalInputsWeight, minInputConfirmations_opt, feeBudget_opt)(ec).map(funded => {
           val excessiveFee = funded.fee + funded.tx.txOut.last.amount
           funded.copy(tx = funded.tx.copy(txOut = funded.tx.txOut.dropRight(1)), fee = excessiveFee, changePosition = None)
         })(ec)
@@ -2705,8 +2705,8 @@ class InteractiveTxBuilderSpec extends TestKitBaseClass with AnyFunSuiteLike wit
     // expected fee, but since we rebuild the funding output from the expected amount, the difference would be paid to
     // miners.
     val wallet = new SingleKeyOnChainWallet() {
-      override def fundTransaction(tx: Transaction, feeRate: FeeratePerKw, replaceable: Boolean, changePosition: Option[Int], externalInputsWeight: Map[OutPoint, Long], minInputConfirmations_opt: Option[Int], feeBudget_opt: Option[Satoshi])(implicit ec: ExecutionContext): Future[FundTransactionResponse] = {
-        super.fundTransaction(tx, feeRate, replaceable, changePosition, externalInputsWeight, minInputConfirmations_opt, feeBudget_opt)(ec).map(funded => {
+      override def fundTransaction(tx: Transaction, feeRate: FeeratePerKw, changePosition: Option[Int], externalInputsWeight: Map[OutPoint, Long], minInputConfirmations_opt: Option[Int], feeBudget_opt: Option[Satoshi])(implicit ec: ExecutionContext): Future[FundTransactionResponse] = {
+        super.fundTransaction(tx, feeRate, changePosition, externalInputsWeight, minInputConfirmations_opt, feeBudget_opt)(ec).map(funded => {
           val fundingOutput = funded.tx.txOut.head
           val changeOutput = funded.tx.txOut.last
           val txOut = Seq(fundingOutput.copy(amount = fundingOutput.amount + 50_000.sat), changeOutput.copy(amount = changeOutput.amount - 50_000.sat))
@@ -2729,8 +2729,8 @@ class InteractiveTxBuilderSpec extends TestKitBaseClass with AnyFunSuiteLike wit
     // miners, and an out-of-bounds position must not crash the funder.
     Seq(0, 1, 3).foreach(invalidChangePosition => {
       val wallet = new SingleKeyOnChainWallet() {
-        override def fundTransaction(tx: Transaction, feeRate: FeeratePerKw, replaceable: Boolean, changePosition: Option[Int], externalInputsWeight: Map[OutPoint, Long], minInputConfirmations_opt: Option[Int], feeBudget_opt: Option[Satoshi])(implicit ec: ExecutionContext): Future[FundTransactionResponse] = {
-          super.fundTransaction(tx, feeRate, replaceable, changePosition, externalInputsWeight, minInputConfirmations_opt, feeBudget_opt)(ec).map(_.copy(changePosition = Some(invalidChangePosition)))(ec)
+        override def fundTransaction(tx: Transaction, feeRate: FeeratePerKw, changePosition: Option[Int], externalInputsWeight: Map[OutPoint, Long], minInputConfirmations_opt: Option[Int], feeBudget_opt: Option[Satoshi])(implicit ec: ExecutionContext): Future[FundTransactionResponse] = {
+          super.fundTransaction(tx, feeRate, changePosition, externalInputsWeight, minInputConfirmations_opt, feeBudget_opt)(ec).map(_.copy(changePosition = Some(invalidChangePosition)))(ec)
         }
       }
       val probe = TestProbe()
@@ -2746,6 +2746,26 @@ class InteractiveTxBuilderSpec extends TestKitBaseClass with AnyFunSuiteLike wit
     val contributions = probe.expectMsgType[InteractiveTxFunder.FundingContributions]
     assert(contributions.outputs.collect { case o: Output.Local.NonChange => TxOut(o.amount, o.pubkeyScript) } == Seq(localOutput))
     assert(contributions.outputs.count(_.isInstanceOf[Output.Local.Change]) == 1)
+  }
+
+  test("bitcoind funds with non-replaceable inputs") {
+    // bitcoind decides whether wallet inputs signal RBF based on its -walletrbf setting: our inputs must always be
+    // replaceable, otherwise our peer will reject them.
+    val wallet = new SingleKeyOnChainWallet() {
+      override def fundTransaction(tx: Transaction, feeRate: FeeratePerKw, changePosition: Option[Int], externalInputsWeight: Map[OutPoint, Long], minInputConfirmations_opt: Option[Int], feeBudget_opt: Option[Satoshi])(implicit ec: ExecutionContext): Future[FundTransactionResponse] = {
+        super.fundTransaction(tx, feeRate, changePosition, externalInputsWeight, minInputConfirmations_opt, feeBudget_opt)(ec).map(funded => {
+          funded.copy(tx = funded.tx.copy(txIn = funded.tx.txIn.map(_.copy(sequence = 0xfffffffeL))))
+        })(ec)
+      }
+    }
+    val params = createFixtureParams(ChannelTypes.AnchorOutputsZeroFeeHtlcTx(), 100_000 sat, 0 sat, FeeratePerKw(5000 sat), 330 sat, 0)
+    val probe = TestProbe()
+    val funder = system.spawnAnonymous(InteractiveTxFunder(randomKey().publicKey, params.fundingParamsA, params.fundingPubkeyScript, FundingTx(params.commitFeerate, randomKey().publicKey, feeBudget_opt = None), wallet))
+    funder ! InteractiveTxFunder.FundTransaction(probe.ref)
+    val contributions = probe.expectMsgType[InteractiveTxFunder.FundingContributions]
+    val localInputs = contributions.inputs.collect { case i: Input.Local => i }
+    assert(localInputs.nonEmpty)
+    assert(localInputs.forall(_.sequence <= 0xfffffffdL))
   }
 
   test("invalid funding contributions") {
@@ -2871,6 +2891,7 @@ class InteractiveTxBuilderSpec extends TestKitBaseClass with AnyFunSuiteLike wit
       TxAddOutput(params.channelId, UInt64(0), 25_000 sat, validScript) -> InvalidSerialId(params.channelId, UInt64(0)),
       TxAddOutput(params.channelId, UInt64(1), 45_000 sat, validScript) -> DuplicateSerialId(params.channelId, UInt64(1)),
       TxAddOutput(params.channelId, UInt64(3), 329 sat, validScript) -> OutputBelowDust(params.channelId, UInt64(3), 329 sat, 330 sat),
+      TxAddOutput(params.channelId, UInt64(3), 2_100_000_000_000_001L sat, validScript) -> OutputAboveMaxMoney(params.channelId, UInt64(3), 2_100_000_000_000_001L sat),
     )
     testCases.foreach {
       case (output, expected) =>
@@ -2886,6 +2907,24 @@ class InteractiveTxBuilderSpec extends TestKitBaseClass with AnyFunSuiteLike wit
         alice ! ReceiveMessage(output)
         assert(probe.expectMsgType[RemoteFailure].cause == expected)
     }
+  }
+
+  test("invalid total output amount") {
+    val probe = TestProbe()
+    val wallet = new SingleKeyOnChainWallet()
+    val params = createFixtureParams(ChannelTypes.AnchorOutputsZeroFeeHtlcTx(), 100_000 sat, 0 sat, FeeratePerKw(1000 sat), 330 sat, 0)
+    val validScript = Script.write(Script.pay2wpkh(randomKey().publicKey))
+    val bob = params.spawnTxBuilderBob(wallet)
+    bob ! Start(probe.ref)
+    // Each output is below the maximum amount of bitcoin, but their sum isn't (and overflows when converted to msat).
+    (0 until 5).foreach(i => bob ! ReceiveMessage(TxAddOutput(params.channelId, UInt64(2 * i), 2_000_000_000_000_000L sat, validScript)))
+    bob ! ReceiveMessage(TxAddOutput(params.channelId, UInt64(10), params.fundingParamsB.fundingAmount, params.fundingPubkeyScript))
+    bob ! ReceiveMessage(TxComplete(params.channelId))
+    val failure = probe.fishForMessage(5 seconds) {
+      case _: RemoteFailure => true
+      case _ => false
+    }
+    assert(failure.asInstanceOf[RemoteFailure].cause == InvalidCompleteInteractiveTx(params.channelId, "amount above max money"))
   }
 
   test("remove unknown input/output") {
