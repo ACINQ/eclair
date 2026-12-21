@@ -20,7 +20,7 @@
 
     <groupId>fr.acinq.eclair</groupId>
     <artifactId>eclair_2.13</artifactId>
-    <version>0.14.10</version>
+    <version>0.15.0-SNAPSHOT</version>
     <packaging>pom</packaging>
 
     <modules>
@@ -63,7 +63,7 @@
     </developers>
 
     <properties>
-        <project.build.outputTimestamp>2026-12-17T13:38:21Z</project.build.outputTimestamp>
+        <project.build.outputTimestamp>2026-12-21T12:39:49Z</project.build.outputTimestamp>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.compiler.release>21</maven.compiler.release>
         <scala.version>2.13.11</scala.version>
