@@ -16,6 +16,7 @@
 
 package fr.acinq.eclair.payment
 
+import fr.acinq.bitcoin.Bech32
 import fr.acinq.bitcoin.scalacompat.Crypto.{PrivateKey, PublicKey}
 import fr.acinq.bitcoin.scalacompat.{Block, BlockHash, BtcDouble, ByteVector32, Crypto, MilliBtcDouble, SatoshiLong}
 import fr.acinq.eclair.FeatureSupport.{Mandatory, Optional}
@@ -409,6 +410,24 @@ class Bolt11InvoiceSpec extends AnyFunSuite {
     for (ref <- refs) {
       assert(Bolt11Invoice.fromString(ref).isFailure)
     }
+  }
+
+  test("reject an invoice with a bech32m checksum") {
+    // BOLT 11 example "Please send $3 for a cup of coffee to the same peer, within one minute",
+    // re-encoded with a bech32m checksum and otherwise unchanged.
+    val ref = "lnbc2500u1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq5xysxxatsyp3k7enxv4jsxqzpu9qrsgquk0rl77nj30yxdy8j9vdx85fkpmdla2087ne0xh8nhedh8w27kyke0lp53ut353s06fv3qfegext0eh0ymjpf39tuven09sam30g4vgpfna3rh"
+    val Success(cupOfCoffee) = Bolt11Invoice.fromString(ref)
+    val decoded = Bech32.decode(ref, false)
+    val invoice = Bech32.encode(decoded.getFirst, decoded.getSecond, Bech32.Encoding.Bech32m)
+    assert(invoice != cupOfCoffee.toString)
+    assert(Bolt11Invoice.fromString(ref).isSuccess)
+    assert(Bolt11Invoice.fromString(invoice).isFailure)
+    // QR codes are uppercase; the wrong checksum variant must still be rejected.
+    assert(Bolt11Invoice.fromString(invoice.toUpperCase).isFailure)
+    // A single checksum substitution, and mixed case, are malformed bech32.
+    val flipped = invoice.dropRight(1) + (if (invoice.last == 'q') 'p' else 'q')
+    assert(Bolt11Invoice.fromString(flipped).isFailure)
+    assert(Bolt11Invoice.fromString(invoice.updated(0, invoice.head.toUpper)).isFailure)
   }
 
   test("correctly serialize/deserialize variable-length tagged fields") {
