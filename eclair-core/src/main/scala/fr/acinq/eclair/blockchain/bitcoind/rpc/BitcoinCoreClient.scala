@@ -809,7 +809,7 @@ class BitcoinCoreClient(val rpcClient: BitcoinJsonRPCClient, val lockUtxos: Bool
       Utxo(
         txid = TxId.fromValidHex(txid),
         outputIndex = vout.toLong,
-        amount = (amount.doubleValue * 1000).millibtc,
+        amount = toSatoshi(amount).toMilliBtc,
         ancestorCount_opt = ancestorcount.map(_.toInt),
         confirmations = confirmations.toLong,
         safe = safe,
