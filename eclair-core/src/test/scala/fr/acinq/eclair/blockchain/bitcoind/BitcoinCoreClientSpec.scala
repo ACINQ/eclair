@@ -782,6 +782,31 @@ class BitcoinCoreClientSpec extends TestKitBaseClass with BitcoindService with A
     sender.expectMsgType[FundTransactionResponse]
   }
 
+  test("list unspent outputs with exact amounts") {
+    assume(!useEclairSigner)
+
+    val sender = TestProbe()
+    val miner = makeBitcoinCoreClient()
+    val wallet = new BitcoinCoreClient(createWallet("exact_utxo_amounts", sender))
+    // Those amounts cannot be converted from btc to millibtc using floating-point arithmetic without losing precision.
+    val amounts = Seq(600_009 sat, 600_010 sat, 600_023 sat)
+    amounts.foreach { amount =>
+      wallet.getReceiveAddress().pipeTo(sender.ref)
+      val address = sender.expectMsgType[String]
+      miner.sendToAddress(address, amount, 1).pipeTo(sender.ref)
+      sender.expectMsgType[TxId]
+    }
+    generateBlocks(1)
+
+    wallet.listUnspent().pipeTo(sender.ref)
+    val utxos = sender.expectMsgType[Seq[Utxo]]
+    assert(utxos.map(_.amount.toSatoshi).toSet == amounts.toSet)
+    assert(utxos.map(_.amount.toBtc.toDouble).toSet == Set(0.00600009, 0.0060001, 0.00600023))
+
+    CheckBalance.computeOnChainBalance(wallet, minDepth = 1).pipeTo(sender.ref)
+    assert(sender.expectMsgType[CheckBalance.DetailedOnChainBalance].total.toSatoshi == amounts.sum)
+  }
+
   test("unlock transaction inputs when double-spent by an external transaction") {
     assume(!useEclairSigner)
 
