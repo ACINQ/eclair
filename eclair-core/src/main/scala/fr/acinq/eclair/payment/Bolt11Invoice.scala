@@ -522,8 +522,9 @@ object Bolt11Invoice {
    * @return a Bolt11 invoice
    */
   def fromString(input: String): Try[Bolt11Invoice] = Try {
-    // used only for data validation
-    Bech32.decode(input, false)
+    // BOLT 11 requires BIP-173 bech32. decode() also accepts a valid bech32m checksum.
+    val encoding = Bech32.decode(input, false).getThird
+    require(encoding == Bech32.Encoding.Bech32, "invoice must use a bech32 checksum")
     val lowercaseInput = input.toLowerCase
     val separatorIndex = lowercaseInput.lastIndexOf('1')
     val hrp = lowercaseInput.take(separatorIndex)
